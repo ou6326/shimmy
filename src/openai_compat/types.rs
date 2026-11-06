@@ -101,6 +101,22 @@ pub struct ChatCompletionRequest {
     pub frequency_penalty: Option<f32>,
     #[serde(default)]
     pub presence_penalty: Option<f32>,
+    /// Extra chat-template variables (vLLM / llama.cpp server convention), e.g.
+    /// `{"enable_thinking": true}`.
+    #[serde(default)]
+    pub chat_template_kwargs: Option<serde_json::Map<String, serde_json::Value>>,
+    /// `none` turns thinking off; any other effort turns it on.
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
+}
+
+impl ChatCompletionRequest {
+    /// Thinking switch requested by the client, if any.
+    pub fn thinking(&self) -> Option<bool> {
+        self.reasoning_effort
+            .as_deref()
+            .map(|e| !e.trim().eq_ignore_ascii_case("none"))
+    }
 }
 
 /// Request body for POST /v1/completions (legacy text completion).

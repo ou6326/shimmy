@@ -31,6 +31,9 @@ pub struct GenerateRequest {
     /// Force raw completion (bypass chat template).
     #[serde(default)]
     pub raw_prompt: Option<bool>,
+    /// Ollama-style thinking switch.
+    #[serde(default)]
+    pub think: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -87,7 +90,7 @@ pub async fn generate(
             req.system.as_deref(),
             &pairs,
             None,
-            &crate::prompt_render::JinjaExtras::for_model(&spec.name),
+            &crate::prompt_render::JinjaExtras::for_spec(&spec).with_request(req.think, None),
         )
         .text
     } else {
@@ -97,7 +100,7 @@ pub async fn generate(
             spec.chat_template.as_deref(),
             fam,
             req.raw_prompt.unwrap_or(false),
-            &crate::prompt_render::JinjaExtras::for_model(&spec.name),
+            &crate::prompt_render::JinjaExtras::for_spec(&spec).with_request(req.think, None),
         );
         raw.text
     };
@@ -238,7 +241,7 @@ async fn handle_ws_generate(state: Arc<AppState>, mut socket: WebSocket) {
             req.system.as_deref(),
             &pairs,
             None,
-            &crate::prompt_render::JinjaExtras::for_model(&spec.name),
+            &crate::prompt_render::JinjaExtras::for_spec(&spec).with_request(req.think, None),
         )
         .text
     } else {
@@ -531,6 +534,7 @@ mod tests {
             top_k: None,
             stream: Some(false),
             raw_prompt: None,
+            think: None,
         };
 
         // Exercise handler code path (will fail gracefully due to no model)
@@ -578,6 +582,7 @@ mod tests {
             top_k: Some(40),
             stream: Some(false),
             raw_prompt: None,
+            think: None,
         };
 
         assert_eq!(req.model, "test");
@@ -741,6 +746,7 @@ mod tests {
             top_k: Some(40),
             stream: Some(true), // Enable streaming (line 54)
             raw_prompt: None,
+            think: None,
         };
 
         // Exercise streaming path (lines 54-64)
@@ -786,6 +792,7 @@ mod tests {
             top_k: None,
             stream: Some(false),
             raw_prompt: None,
+            think: None,
         };
 
         // Exercise messages path with system prompt (lines 35-42)
@@ -1068,6 +1075,7 @@ mod tests {
             top_k: Some(40),
             stream: Some(false),
             raw_prompt: None,
+            think: None,
         };
 
         let debug_str = format!("{:?}", req);

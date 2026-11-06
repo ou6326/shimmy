@@ -169,7 +169,8 @@ pub async fn chat_completions(
         None,
         &pairs,
         None,
-        &crate::prompt_render::JinjaExtras::for_model(&req.model),
+        &crate::prompt_render::JinjaExtras::for_spec(&spec)
+            .with_request(req.thinking(), req.chat_template_kwargs.as_ref()),
     )
     .text;
 
@@ -462,7 +463,7 @@ pub async fn completions(
         spec.chat_template.as_deref(),
         fam,
         false,
-        &crate::prompt_render::JinjaExtras::for_model(&req.model),
+        &crate::prompt_render::JinjaExtras::for_spec(&spec),
     )
     .text;
     let model_id = req.model.clone();
@@ -533,6 +534,8 @@ mod tests {
             frequency_penalty: None,
             presence_penalty: None,
             stream_options: None,
+            chat_template_kwargs: None,
+            reasoning_effort: None,
         };
 
         // Exercise handler code path (will gracefully fail due to no model)
@@ -613,6 +616,8 @@ mod tests {
             frequency_penalty: None,
             presence_penalty: None,
             stream_options: None,
+            chat_template_kwargs: None,
+            reasoning_effort: None,
         };
 
         let _response = chat_completions(State(state), Json(request)).await;
@@ -654,6 +659,8 @@ mod tests {
             frequency_penalty: None,
             presence_penalty: None,
             stream_options: None,
+            chat_template_kwargs: None,
+            reasoning_effort: None,
         };
 
         // Exercise streaming path (lines 132-213)
@@ -699,6 +706,8 @@ mod tests {
             frequency_penalty: None,
             presence_penalty: None,
             stream_options: None,
+            chat_template_kwargs: None,
+            reasoning_effort: None,
         };
 
         // Exercise non-streaming path (lines 214-244)
@@ -1032,6 +1041,8 @@ mod tests {
             frequency_penalty: None,
             presence_penalty: None,
             stream_options: None,
+            chat_template_kwargs: None,
+            reasoning_effort: None,
         };
 
         // Skip actual model loading in tests - models don't exist
@@ -1052,6 +1063,8 @@ mod tests {
             frequency_penalty: None,
             presence_penalty: None,
             stream_options: None,
+            chat_template_kwargs: None,
+            reasoning_effort: None,
         };
 
         // Skip actual model loading in tests - models don't exist
@@ -1116,6 +1129,8 @@ mod tests {
             frequency_penalty: None,
             presence_penalty: None,
             stream_options: None,
+            chat_template_kwargs: None,
+            reasoning_effort: None,
         };
 
         let _response = chat_completions(State(state), Json(invalid_request)).await;

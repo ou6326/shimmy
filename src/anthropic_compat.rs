@@ -26,6 +26,16 @@ pub struct AnthropicMessageRequest {
     pub top_k: Option<i32>,
     #[serde(default)]
     pub stream: Option<bool>,
+    /// Extended thinking: `{"type": "enabled", ...}` or `{"type": "disabled"}`.
+    #[serde(default)]
+    pub thinking: Option<serde_json::Value>,
+}
+
+impl AnthropicMessageRequest {
+    fn thinking_enabled(&self) -> Option<bool> {
+        let kind = self.thinking.as_ref()?.get("type")?.as_str()?;
+        Some(kind == "enabled")
+    }
 }
 
 /// Anthropic message format - supports complex content blocks
@@ -147,6 +157,7 @@ pub async fn messages(
             .into_response();
     }
 
+    let thinking = req.thinking_enabled();
     // Convert Anthropic format to our internal format
     let internal_messages: Vec<ChatMessage> =
         req.messages.into_iter().map(|msg| msg.into()).collect();
@@ -202,7 +213,7 @@ pub async fn messages(
         None,
         &pairs,
         None,
-        &crate::prompt_render::JinjaExtras::for_model(&req.model),
+        &crate::prompt_render::JinjaExtras::for_spec(&spec).with_request(thinking, None),
     )
     .text;
 

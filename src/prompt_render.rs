@@ -37,6 +37,8 @@ pub struct JinjaExtras {
     pub model_hint: Option<String>,
     /// Override enable_thinking (None = heuristic).
     pub enable_thinking: Option<bool>,
+    /// Extra template variables (OpenAI-style `chat_template_kwargs`).
+    pub template_kwargs: serde_json::Map<String, serde_json::Value>,
 }
 
 impl JinjaExtras {
@@ -45,6 +47,37 @@ impl JinjaExtras {
             model_hint: Some(model_name.to_string()),
             ..Default::default()
         }
+    }
+
+    /// Model hint plus the real BOS/EOS strings from the GGUF header, so templates
+    /// that print `{{ bos_token }}` (Llama 3, Gemma, DeepSeek) get e.g.
+    /// `<|begin_of_text|>` rather than a literal `<s>`. Tokenizers without a BOS
+    /// (Qwen) render it as empty, as transformers does.
+    pub fn for_spec(spec: &crate::engine::ModelSpec) -> Self {
+        let mut extras = Self::for_model(&spec.name);
+        if let Some(info) = crate::gguf_meta::info(&spec.base_path) {
+            extras.bos_token = Some(info.bos_token.clone().unwrap_or_default());
+            extras.eos_token = info.eos_token.clone();
+        }
+        extras
+    }
+
+    /// Per-request thinking switch and template variables. An explicit
+    /// `thinking` wins over `enable_thinking` inside `kwargs`.
+    pub fn with_request(
+        mut self,
+        thinking: Option<bool>,
+        kwargs: Option<&serde_json::Map<String, serde_json::Value>>,
+    ) -> Self {
+        if let Some(kwargs) = kwargs {
+            self.template_kwargs = kwargs.clone();
+        }
+        self.enable_thinking = thinking.or_else(|| {
+            self.template_kwargs
+                .get("enable_thinking")
+                .and_then(serde_json::Value::as_bool)
+        });
+        self
     }
 }
 
@@ -150,7 +183,7 @@ pub fn render_chat_prompt_with_extras(
             }
             Err(e) => {
                 tracing::warn!(
-                    "GGUF chat_template present but shimmyjinja failed ({}); falling back to {:?}",
+                    "GGUF chat_template could not be rendered ({}); falling back to {:?}",
                     e,
                     family
                 );
@@ -238,16 +271,41 @@ pub fn render_completion_prompt_with_extras(
     }
 }
 
-fn thinking_policy(extras: &JinjaExtras) -> (Option<bool>, &'static str) {
+/// Whether the template has a real thinking switch (Qwen3/3.5, DeepSeek, GLM, ...).
+fn template_has_thinking_switch(template: &str) -> bool {
+    template.contains("enable_thinking")
+}
+
+/// Server-wide default from `SHIMMY_ENABLE_THINKING` (true/false), if set.
+fn thinking_env_default() -> Option<bool> {
+    match std::env::var("SHIMMY_ENABLE_THINKING")
+        .ok()?
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "1" | "true" | "on" | "yes" => Some(true),
+        "0" | "false" | "off" | "no" => Some(false),
+        _ => None,
+    }
+}
+
+fn thinking_policy(template: &str, extras: &JinjaExtras) -> (Option<bool>, &'static str) {
     if let Some(v) = extras.enable_thinking {
         return (Some(v), "explicit");
+    }
+    if let Some(v) = thinking_env_default() {
+        return (Some(v), "env");
+    }
+    // Reasoning models often default-open <think>; keep no-think unless overridden.
+    if template_has_thinking_switch(template) {
+        return (Some(false), "template_switch_no_think");
     }
     let hint = extras
         .model_hint
         .as_deref()
         .unwrap_or("")
         .to_ascii_lowercase();
-    // Reasoning families often default-open <think>; keep no-think unless overridden.
     if hint.contains("qwen")
         || hint.contains("qwq")
         || hint.contains("deepseek-r1")
@@ -259,6 +317,50 @@ fn thinking_policy(extras: &JinjaExtras) -> (Option<bool>, &'static str) {
     }
 }
 
+/// Render a HF-style chat template with minijinja, configured like transformers'
+/// `apply_chat_template` (trim_blocks + lstrip_blocks, loop controls, Python
+/// string methods, `raise_exception`, `strftime_now`).
+fn render_minijinja(
+    template: &str,
+    msgs: &[ChatMessage],
+    bos: &str,
+    eos: &str,
+    enable_thinking: Option<bool>,
+    kwargs: &serde_json::Map<String, serde_json::Value>,
+) -> Result<String, String> {
+    use minijinja::{Environment, Error, ErrorKind};
+
+    let mut env = Environment::new();
+    env.set_trim_blocks(true);
+    env.set_lstrip_blocks(true);
+    env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
+    env.add_function("raise_exception", |msg: String| -> Result<String, Error> {
+        Err(Error::new(ErrorKind::InvalidOperation, msg))
+    });
+    env.add_function("strftime_now", |fmt: String| {
+        chrono::Local::now().format(&fmt).to_string()
+    });
+
+    let messages: Vec<serde_json::Value> = msgs
+        .iter()
+        .map(|m| serde_json::json!({ "role": m.role, "content": m.content }))
+        .collect();
+    let mut ctx = kwargs.clone();
+    ctx.insert("messages".into(), messages.into());
+    ctx.insert("bos_token".into(), bos.into());
+    ctx.insert("eos_token".into(), eos.into());
+    ctx.insert("add_generation_prompt".into(), true.into());
+    if let Some(t) = enable_thinking {
+        ctx.insert("enable_thinking".into(), t.into());
+    }
+
+    let tmpl = env
+        .template_from_str(template)
+        .map_err(|e| format!("minijinja parse error: {e}"))?;
+    tmpl.render(minijinja::Value::from_serialize(&ctx))
+        .map_err(|e| format!("minijinja render error: {e}"))
+}
+
 fn render_via_jinja(
     template: &str,
     system: Option<&str>,
@@ -266,7 +368,8 @@ fn render_via_jinja(
     user_input: Option<&str>,
     extras: &JinjaExtras,
 ) -> Result<String, String> {
-    let (enable_thinking, _policy) = thinking_policy(extras);
+    let (enable_thinking, policy) = thinking_policy(template, extras);
+    tracing::debug!(?enable_thinking, policy, "chat template thinking policy");
 
     let mut msgs: Vec<ChatMessage> = Vec::new();
     if let Some(sys) = system {
@@ -302,8 +405,11 @@ fn render_via_jinja(
         }
     }
 
-    // Match airframe shimmy_server_gpu: append /nothink when thinking disabled.
-    if matches!(enable_thinking, Some(false)) {
+    // Templates with a real `enable_thinking` switch get it as a variable. Only
+    // older Qwen3-style templates without one fall back to the `/nothink` soft
+    // switch (matching airframe shimmy_server_gpu), since that text lands in the
+    // user message verbatim.
+    if matches!(enable_thinking, Some(false)) && !template_has_thinking_switch(template) {
         for m in &mut msgs {
             if m.role != "assistant" && !m.content.ends_with("/nothink") {
                 m.content.push_str("\n/nothink");
@@ -314,6 +420,19 @@ fn render_via_jinja(
     let bos = extras.bos_token.as_deref().unwrap_or("<s>");
     let eos = extras.eos_token.as_deref().unwrap_or("</s>");
 
+    let mini_err = match render_minijinja(
+        template,
+        &msgs,
+        bos,
+        eos,
+        enable_thinking,
+        &extras.template_kwargs,
+    ) {
+        Ok(text) => return Ok(text),
+        Err(e) => e,
+    };
+
+    // Fallback: the in-tree shimmyjinja subset.
     let mut ctx = RenderContext::new();
     ctx.set_var("bos_token", bos);
     ctx.set_var("eos_token", eos);
@@ -321,17 +440,14 @@ fn render_via_jinja(
     if let Some(t) = enable_thinking {
         ctx.set_flag("enable_thinking", t);
     }
-
-    // Guard against unsupported template constructs that panic inside minijinja.
     let template = template.to_string();
     let result = catch_unwind(AssertUnwindSafe(|| {
         try_render_chat_template_with_context(&template, &msgs, &ctx)
     }));
-
     match result {
         Ok(Ok(s)) => Ok(s),
-        Ok(Err(e)) => Err(e),
-        Err(_) => Err("shimmyjinja panicked during render".into()),
+        Ok(Err(e)) => Err(format!("{mini_err}; shimmyjinja: {e}")),
+        Err(_) => Err(format!("{mini_err}; shimmyjinja panicked during render")),
     }
 }
 
@@ -562,5 +678,154 @@ mod tests {
         let src = decide(None, None, "gemma-2-2b-it", RenderMode::Auto);
         assert_eq!(src, RenderSource::FamilyFallback);
         assert_eq!(family_from_spec(None, "gemma-4-e4b"), TemplateFamily::Gemma);
+    }
+
+    const QWEN35: &str = include_str!("../tests/fixtures/chat_templates/qwen35.jinja");
+
+    fn qwen35(extras: &JinjaExtras, messages: &[(String, String)]) -> RenderedPrompt {
+        render_chat_prompt_with_extras(
+            Some(QWEN35),
+            TemplateFamily::ChatML,
+            None,
+            messages,
+            None,
+            extras,
+        )
+    }
+
+    fn msg(role: &str, content: &str) -> (String, String) {
+        (role.to_string(), content.to_string())
+    }
+
+    #[test]
+    fn qwen35_template_renders_with_minijinja_and_no_think_default() {
+        let r = qwen35(
+            &JinjaExtras::for_model("index-translate-9b.q4-k-s"),
+            &[msg("user", "把这句话翻译成英文：你好")],
+        );
+        assert_eq!(r.source, RenderSource::GgufJinja);
+        assert_eq!(
+            r.text,
+            concat!(
+                "<|im_start|>user\n把这句话翻译成英文：你好<|im_end|>\n",
+                "<|im_start|>assistant\n<think>\n\n</think>\n\n",
+            )
+        );
+        assert!(!r.text.contains("/nothink"));
+    }
+
+    #[test]
+    fn qwen35_template_explicit_thinking_opens_think_block() {
+        let extras = JinjaExtras {
+            enable_thinking: Some(true),
+            ..JinjaExtras::for_model("index-translate-9b")
+        };
+        let r = qwen35(&extras, &[msg("user", "hi")]);
+        assert!(
+            r.text.ends_with("<|im_start|>assistant\n<think>\n"),
+            "{}",
+            r.text
+        );
+    }
+
+    #[test]
+    fn qwen35_template_system_and_history() {
+        let r = qwen35(
+            &JinjaExtras::for_model("qwen3.5"),
+            &[
+                msg("system", "You are a translator."),
+                msg("user", "一"),
+                msg("assistant", "<think>\nok\n</think>\n\nOne"),
+                msg("user", "二"),
+            ],
+        );
+        // History turns before the last user query drop their reasoning.
+        assert_eq!(
+            r.text,
+            concat!(
+                "<|im_start|>system\nYou are a translator.<|im_end|>\n",
+                "<|im_start|>user\n一<|im_end|>\n",
+                "<|im_start|>assistant\nOne<|im_end|>\n",
+                "<|im_start|>user\n二<|im_end|>\n",
+                "<|im_start|>assistant\n<think>\n\n</think>\n\n",
+            )
+        );
+    }
+
+    #[test]
+    fn request_thinking_switch_precedence() {
+        let mut kwargs = serde_json::Map::new();
+        kwargs.insert("enable_thinking".into(), true.into());
+        let e = JinjaExtras::for_model("m").with_request(None, Some(&kwargs));
+        assert_eq!(e.enable_thinking, Some(true));
+        let e = JinjaExtras::for_model("m").with_request(Some(false), Some(&kwargs));
+        assert_eq!(e.enable_thinking, Some(false));
+        let e = JinjaExtras::for_model("m").with_request(None, None);
+        assert_eq!(e.enable_thinking, None);
+
+        let on = JinjaExtras::for_model("m").with_request(Some(true), None);
+        let r = qwen35(&on, &[msg("user", "hi")]);
+        assert!(r.text.ends_with("<|im_start|>assistant\n<think>\n"));
+    }
+
+    #[test]
+    fn template_kwargs_reach_the_template() {
+        let tpl = "{{ greeting }} {{ messages[0].content }}";
+        let mut extras = JinjaExtras::for_model("x");
+        extras
+            .template_kwargs
+            .insert("greeting".into(), "hello".into());
+        let r = render_chat_prompt_with_extras(
+            Some(tpl),
+            TemplateFamily::ChatML,
+            None,
+            &[msg("user", "world")],
+            None,
+            &extras,
+        );
+        assert_eq!(r.text, "hello world");
+    }
+
+    #[test]
+    fn raise_exception_is_a_render_error() {
+        let tpl = "{{ raise_exception('nope') }}";
+        let err = render_minijinja(tpl, &[], "", "", None, &Default::default()).unwrap_err();
+        assert!(err.contains("nope"), "{err}");
+    }
+
+    /// Dev smoke test: `SHIMMY_TEMPLATE_DIR=<dir of .jinja files> cargo test
+    /// prompt_render::tests::render_template_dir -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn render_template_dir() {
+        let dir = std::env::var("SHIMMY_TEMPLATE_DIR").expect("SHIMMY_TEMPLATE_DIR");
+        let mut failed = Vec::new();
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let tpl = std::fs::read_to_string(entry.path()).unwrap();
+            let msgs = [
+                msg("system", "S"),
+                msg("user", "U1"),
+                msg("assistant", "A1"),
+                msg("user", "U2"),
+            ];
+            let (thinking, _) = thinking_policy(&tpl, &JinjaExtras::default());
+            let list: Vec<ChatMessage> = msgs
+                .iter()
+                .map(|(r, c)| ChatMessage {
+                    role: r.clone(),
+                    content: c.clone(),
+                })
+                .collect();
+            let out =
+                render_minijinja(&tpl, &list, "<BOS>", "<EOS>", thinking, &Default::default());
+            match out {
+                Ok(t) => println!("=== {}\n{t}\n", entry.file_name().to_string_lossy()),
+                Err(e) => {
+                    println!("!!! {}: {e}", entry.file_name().to_string_lossy());
+                    failed.push(entry.file_name());
+                }
+            }
+        }
+        assert!(failed.is_empty(), "failed: {failed:?}");
     }
 }

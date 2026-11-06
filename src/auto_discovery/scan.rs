@@ -280,7 +280,25 @@ impl ModelAutoDiscovery {
             .unwrap_or("unknown")
             .to_string();
 
-        let (model_type, parameter_count, quantization) = self.parse_filename(&filename);
+        let (mut model_type, mut parameter_count, mut quantization) =
+            self.parse_filename(&filename);
+
+        // Real GGUF metadata beats file-name guesses, and keeps projectors,
+        // adapters, embedding and non-text models out of the chat model list.
+        if let Some(info) = crate::gguf_meta::info(path) {
+            let kind = info.kind();
+            if kind != crate::gguf_meta::GgufKind::TextGeneration {
+                anyhow::bail!(
+                    "{} is not a text-generation model ({kind:?})",
+                    path.display()
+                );
+            }
+            if let Some(arch) = &info.architecture {
+                model_type = arch.clone();
+            }
+            parameter_count = info.size_label.clone().or(parameter_count);
+            quantization = info.quantization().map(str::to_string).or(quantization);
+        }
 
         let backend_type = model_type;
 

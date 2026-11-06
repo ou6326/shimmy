@@ -103,6 +103,21 @@ fn read_uint<R: Read>(r: &mut R, ty: u32) -> io::Result<Option<u64>> {
     })
 }
 
+/// What a GGUF file is, judged from its metadata rather than its file name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GgufKind {
+    /// Text-generation model (chat / instruct / base).
+    TextGeneration,
+    /// Embedding model (`<arch>.pooling_type` set).
+    Embedding,
+    /// Vision/audio projector for a multimodal model (`general.type = mmproj`, `clip`).
+    Mmproj,
+    /// LoRA / control-vector adapter (`general.type = adapter`).
+    Adapter,
+    /// No tokenizer or a non-text architecture (image, speech, ...).
+    Other,
+}
+
 /// Header metadata shimmy uses before loading a model. Read in one pass; the
 /// tokenizer vocabulary is skipped except for the BOS/EOS strings.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -122,6 +137,78 @@ pub struct GgufInfo {
     pub bos_token: Option<String>,
     pub eos_token: Option<String>,
     pub chat_template: Option<String>,
+}
+
+/// Architectures llama.cpp can load that do not generate text.
+const NON_TEXT_ARCHS: &[&str] = &[
+    "clip",
+    "wavtokenizer-dec",
+    "t5encoder",
+    "qwen3tts",
+    "pockettts",
+    "cohere_asr",
+    "whisper",
+];
+
+impl GgufInfo {
+    pub fn kind(&self) -> GgufKind {
+        let arch = self.architecture.as_deref().unwrap_or("");
+        match self.general_type.as_deref() {
+            Some("mmproj") => return GgufKind::Mmproj,
+            Some("adapter") => return GgufKind::Adapter,
+            _ => {}
+        }
+        if arch == "clip" {
+            return GgufKind::Mmproj;
+        }
+        if self.vocab_size.is_none() || NON_TEXT_ARCHS.contains(&arch) {
+            return GgufKind::Other;
+        }
+        if self.pooling_type.is_some_and(|p| p != 0) {
+            return GgufKind::Embedding;
+        }
+        GgufKind::TextGeneration
+    }
+
+    /// `general.file_type` as a quantization name (`Q4_K_S`, `F16`, ...).
+    pub fn quantization(&self) -> Option<&'static str> {
+        Some(match self.file_type? {
+            0 => "F32",
+            1 => "F16",
+            2 => "Q4_0",
+            3 => "Q4_1",
+            7 => "Q8_0",
+            8 => "Q5_0",
+            9 => "Q5_1",
+            10 => "Q2_K",
+            11 => "Q3_K_S",
+            12 => "Q3_K_M",
+            13 => "Q3_K_L",
+            14 => "Q4_K_S",
+            15 => "Q4_K_M",
+            16 => "Q5_K_S",
+            17 => "Q5_K_M",
+            18 => "Q6_K",
+            19 => "IQ2_XXS",
+            20 => "IQ2_XS",
+            21 => "Q2_K_S",
+            22 => "IQ3_XS",
+            23 => "IQ3_XXS",
+            24 => "IQ1_S",
+            25 => "IQ4_NL",
+            26 => "IQ3_S",
+            27 => "IQ3_M",
+            28 => "IQ2_S",
+            29 => "IQ2_M",
+            30 => "IQ4_XS",
+            31 => "IQ1_M",
+            32 => "BF16",
+            36 => "TQ1_0",
+            37 => "TQ2_0",
+            38 => "MXFP4_MOE",
+            _ => return None,
+        })
+    }
 }
 
 fn read_scalar_u64<R: Read>(r: &mut R, ty: u32) -> io::Result<Option<u64>> {
@@ -352,6 +439,7 @@ mod tests {
         assert_eq!(info.vocab_size, Some(3));
         assert_eq!(info.bos_token.as_deref(), Some("<s>"));
         assert_eq!(info.eos_token.as_deref(), Some("</s>"));
+        assert_eq!(info.kind(), GgufKind::TextGeneration);
     }
 
     fn u32_kv(v: u32) -> impl Fn(&mut Vec<u8>) {
@@ -391,7 +479,36 @@ mod tests {
         let info = read_info(&mut Cursor::new(data)).unwrap();
         assert_eq!(info.nextn_predict_layers, 1);
         assert_eq!(info.context_length, Some(262_144));
+        assert_eq!(info.quantization(), Some("Q4_K_S"));
         assert_eq!(info.bos_token, None);
+    }
+
+    #[test]
+    fn kinds_from_metadata() {
+        let clip = str_kv("clip");
+        let mmproj = str_kv("mmproj");
+        let qwen3 = str_kv("qwen3");
+        let pool = u32_kv(3);
+        let image = str_kv("lumina2");
+
+        let info = |kvs: &[(&str, WriteValue)]| read_info(&mut Cursor::new(header(kvs))).unwrap();
+        assert_eq!(
+            info(&[("general.architecture", &clip), ("general.type", &mmproj)]).kind(),
+            GgufKind::Mmproj
+        );
+        assert_eq!(
+            info(&[
+                ("general.architecture", &qwen3),
+                ("qwen3.pooling_type", &pool),
+                ("tokenizer.ggml.tokens", &tokens_kv),
+            ])
+            .kind(),
+            GgufKind::Embedding
+        );
+        assert_eq!(
+            info(&[("general.architecture", &image)]).kind(),
+            GgufKind::Other
+        );
     }
 
     #[test]
