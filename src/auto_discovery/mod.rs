@@ -1,3 +1,4 @@
+mod locations;
 mod ollama;
 mod scan;
 
@@ -40,58 +41,22 @@ impl ModelAutoDiscovery {
             }
         }
 
-        // Add OLLAMA_MODELS environment variable if set
-        if let Ok(ollama_models) = std::env::var("OLLAMA_MODELS") {
-            search_paths.push(PathBuf::from(ollama_models));
+        // Other local-LLM software, each resolved by its own rules. Ollama's store
+        // is handled by `discover_ollama_models` (manifest-aware, no `.gguf` names).
+        search_paths.extend(locations::huggingface_hub_cache());
+        search_paths.extend(locations::lmstudio_model_dirs());
+        search_paths.extend(locations::shimmy_model_dirs());
+
+        if let Some(home) = dirs::home_dir() {
+            search_paths.push(home.join("models"));
         }
 
-        // Add common model directories
-        if let Some(home) = std::env::var_os("HOME") {
-            search_paths.push(PathBuf::from(home.clone()).join(".cache/huggingface/hub"));
-            search_paths.push(PathBuf::from(home.clone()).join(".ollama/models"));
-            search_paths.push(PathBuf::from(home.clone()).join(".lmstudio/models"));
-            search_paths.push(PathBuf::from(home.clone()).join(".cache/lm-studio/models"));
-            search_paths.push(PathBuf::from(home.clone()).join("models"));
-            search_paths.push(PathBuf::from(home).join(".local/share/shimmy/models"));
-        }
-
-        if let Some(user_profile) = std::env::var_os("USERPROFILE") {
-            // Focus on likely GGUF model locations
-            search_paths.push(PathBuf::from(user_profile.clone()).join(".cache\\huggingface\\hub"));
-            search_paths.push(PathBuf::from(user_profile.clone()).join(".ollama\\models"));
-            search_paths.push(PathBuf::from(user_profile.clone()).join(".lmstudio\\models"));
-            search_paths
-                .push(PathBuf::from(user_profile.clone()).join(".cache\\lm-studio\\models"));
-            search_paths.push(
-                PathBuf::from(user_profile.clone()).join("AppData\\Roaming\\LM Studio\\models"),
-            );
-            search_paths.push(PathBuf::from(user_profile.clone()).join("models"));
-            search_paths
-                .push(PathBuf::from(user_profile.clone()).join("AppData\\Local\\shimmy\\models"));
-            search_paths.push(PathBuf::from(user_profile).join("Downloads"));
-        }
-
-        // Search common Ollama installation paths on different drives (Windows)
+        // Downloaded GGUF files (known folder, so a relocated Downloads is followed)
         #[cfg(windows)]
-        {
-            if let Ok(username) = std::env::var("USERNAME") {
-                for drive in &["C:", "D:", "E:", "F:"] {
-                    let ollama_path = PathBuf::from(format!(
-                        "{}\\Users\\{}\\AppData\\Local\\Ollama\\models",
-                        drive, username
-                    ));
-                    search_paths.push(ollama_path);
+        search_paths.extend(dirs::download_dir());
 
-                    // Also check alternate Ollama paths
-                    let alt_ollama = PathBuf::from(format!("{}\\Ollama\\models", drive));
-                    search_paths.push(alt_ollama);
-
-                    // Check common model storage locations
-                    let models_path = PathBuf::from(format!("{}\\models", drive));
-                    search_paths.push(models_path);
-                }
-            }
-        }
+        let mut seen = std::collections::HashSet::new();
+        search_paths.retain(|p| seen.insert(p.clone()));
 
         Self { search_paths }
     }

@@ -66,6 +66,10 @@ reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], defau
 # Airframe native GPU inference — public crate on crates.io
 airframe = { version = "0.4.4", optional = true, features = ["isf"] }
 
+# Read persisted OLLAMA_MODELS from the registry for Ollama model discovery
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
+
 [dev-dependencies]
 tokio-tungstenite = "0.20"
 criterion = { version = "0.5", features = ["html_reports"] }

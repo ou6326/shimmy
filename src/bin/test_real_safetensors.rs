@@ -2,7 +2,7 @@
 // Downloads and tests actual models to validate implementation
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -29,13 +29,12 @@ fn test_small_model(_test_dir: &Path) -> Result<(), Box<dyn std::error::Error>> 
     println!("\n📦 Testing with small real model...");
 
     // Try to find existing SafeTensors models in cache
-    let cache_paths = vec![
-        Path::new("C:/Users/micha/.cache/huggingface/hub"),
-        Path::new("./models"),
-        Path::new("./test-models"),
-    ];
+    let mut cache_paths = vec![PathBuf::from("./models"), PathBuf::from("./test-models")];
+    if let Some(home) = dirs::home_dir() {
+        cache_paths.insert(0, home.join(".cache").join("huggingface").join("hub"));
+    }
 
-    for cache_path in cache_paths {
+    for cache_path in &cache_paths {
         if cache_path.exists() {
             println!(
                 "🔍 Scanning for SafeTensors models in: {}",
