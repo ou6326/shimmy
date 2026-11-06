@@ -19,3 +19,9 @@ Cargo.lock linguist-generated=true
 *.toml linguist-detectable=true
 *.yml linguist-detectable=true
 *.yaml linguist-detectable=true
+
+# Line endings: store and check out every file byte-for-byte.
+# Upstream history mixes LF, CRLF and mixed-EOL files; any normalisation
+# (core.autocrlf, jj working-copy.eol-conversion) makes untouched files show up as
+# fully rewritten. Keep conversion off here and in jj (eol-conversion = "none").
+* -text
