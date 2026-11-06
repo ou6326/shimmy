@@ -10,6 +10,7 @@ pub mod cli;
 pub mod discovery;
 pub mod engine;
 pub mod error;
+pub mod gguf_meta;
 pub mod metrics;
 pub mod model_manager;
 pub mod model_registry;

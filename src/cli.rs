@@ -34,21 +34,46 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "N", conflicts_with = "cpu_moe")]
     pub n_cpu_moe: Option<usize>,
 
-    /// Use legacy CPU adapter instead of Airframe GPU
+    /// Inference engine: auto (llama.cpp when compiled in, else Airframe), llama, airframe
+    #[arg(
+        long,
+        global = true,
+        env = "SHIMMY_ENGINE",
+        default_value = "auto",
+        value_parser = ["auto", "llama", "airframe"]
+    )]
+    pub engine: String,
+
+    /// Use legacy CPU adapter instead of the llama.cpp / Airframe engines
     #[arg(long, global = true)]
     pub legacy: bool,
 
-    /// Enable TurboShimmy INT4 KV cache to cut VRAM usage ~60% with minimal quality loss.
-    /// Values: f32 (default, full precision) | int4 (TurboShimmy — recommended for 4GB+ GPUs)
+    /// KV cache precision.
+    /// llama.cpp engine: auto (F16), f32, f16, bf16, q8_0, q5_1, q5_0, q4_1, q4_0, iq4_nl,
+    /// or `K,V` such as `q8_0,q4_0`; `int4` means q4_0. Quantized V turns on Flash Attention.
+    /// Airframe engine: only `int4` (TurboShimmy) changes anything.
+    #[arg(
+        long,
+        global = true,
+        value_name = "TYPE",
+        env = "SHIMMY_KV_QUANT",
+        default_value = "auto",
+        help = "KV cache type: auto, f16, q8_0, q4_0, ... or K,V (e.g. q8_0,q4_0); int4 = q4_0 / TurboShimmy"
+    )]
+    pub kv_quant: String,
+
+    /// Multi-token-prediction speculative decoding (llama.cpp engine), used only for
+    /// models that bundle MTP/NextN layers: auto (on, 3 draft tokens), off, or a
+    /// draft length 1-16. SHIMMY_MTP_P_MIN sets the draft confidence cut-off.
     #[arg(
         long,
         global = true,
         value_name = "MODE",
-        default_value = "f32",
-        value_parser = ["f32", "int4"],
-        help = "KV cache precision: f32 (default) or int4 (TurboShimmy — ~60% less VRAM)"
+        env = "SHIMMY_MTP",
+        default_value = "auto",
+        help = "MTP speculative decoding for models with MTP layers: auto, off, or draft length N"
     )]
-    pub kv_quant: String,
+    pub mtp: String,
 
     /// Prefill chunk size for long-context stability on Windows (default: 64).
     /// If you see GPU TDR crashes on long prompts, set this to 8 or 16.

@@ -8,6 +8,7 @@ mod auto_discovery;
 mod cache;
 mod cli;
 mod engine;
+mod gguf_meta;
 mod invariant_ppt;
 mod model_registry;
 mod observability;
@@ -119,46 +120,57 @@ fn print_startup_diagnostics(
     }
 }
 
-fn airframe_engine_selected(legacy: bool) -> bool {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EngineKind {
+    Llama,
+    Airframe,
+    Adapter,
+}
+
+/// Resolve `--engine` (auto | llama | airframe) and `--legacy` against the features
+/// compiled into this binary. `auto` prefers llama.cpp, then Airframe.
+fn selected_engine(requested: &str, legacy: bool) -> EngineKind {
     if legacy {
-        return false;
+        return EngineKind::Adapter;
     }
-    // Without the airframe feature compiled in, always use the adapter path.
-    if !cfg!(feature = "airframe") {
-        return false;
+    let llama = cfg!(feature = "llama");
+    let airframe = cfg!(feature = "airframe");
+    match requested {
+        "llama" if llama => EngineKind::Llama,
+        "airframe" if airframe => EngineKind::Airframe,
+        "llama" | "airframe" => {
+            tracing::warn!("Engine '{requested}' is not compiled into this build; using auto");
+            selected_engine("auto", false)
+        }
+        _ if llama => EngineKind::Llama,
+        _ if airframe => EngineKind::Airframe,
+        _ => EngineKind::Adapter,
     }
-    // Default to Airframe. Only opt out via --legacy flag.
-    true
 }
 
 /// Construct the inference engine based on CLI flags and compiled feature set.
 /// Centralises engine construction so that the serve path and the normal startup
 /// path use identical logic rather than duplicating the cfg-gated blocks.
 fn build_engine(
+    kind: EngineKind,
     gpu_backend: Option<&str>,
-    legacy: bool,
-    _cpu_moe: bool,
-    _n_cpu_moe: Option<usize>,
+    cpu_moe: bool,
+    n_cpu_moe: Option<usize>,
 ) -> Box<dyn engine::InferenceEngine> {
-    if airframe_engine_selected(legacy) {
+    let _ = (cpu_moe, n_cpu_moe); // only used by the llama.cpp engine
+    match kind {
+        #[cfg(feature = "llama")]
+        EngineKind::Llama => Box::new(engine::llama::LlamaEngine::new(
+            gpu_backend,
+            cpu_moe,
+            n_cpu_moe,
+        )),
         #[cfg(feature = "airframe")]
-        {
-            return Box::new(engine::airframe::AirframeEngine::new());
-        }
-        #[cfg(not(feature = "airframe"))]
-        {
-            // Airframe feature not compiled in — fall back to adapter for this build.
-            // Release binaries always include the airframe feature.
-            tracing::warn!("Airframe engine selected but not compiled in; falling back to adapter");
-            return Box::new(engine::adapter::InferenceEngineAdapter::new_with_backend(
-                gpu_backend,
-            ));
-        }
+        EngineKind::Airframe => Box::new(engine::airframe::AirframeEngine::new()),
+        _ => Box::new(engine::adapter::InferenceEngineAdapter::new_with_backend(
+            gpu_backend,
+        )),
     }
-
-    Box::new(engine::adapter::InferenceEngineAdapter::new_with_backend(
-        gpu_backend,
-    ))
 }
 
 #[tokio::main]
@@ -188,8 +200,21 @@ async fn main() -> anyhow::Result<()> {
     // TurboShimmy: pass KV quant mode and tuning knobs to Airframe via env vars.
     // Airframe reads these directly; setting them here ensures CLI flags take precedence
     // over any existing env vars while still allowing env-var-only configuration.
-    if cli.kv_quant == "int4" {
-        std::env::set_var("SHIMMY_KV_QUANT", "int4");
+    #[cfg(feature = "llama")]
+    if let Err(e) = engine::llama::parse_kv_quant(&cli.kv_quant) {
+        eprintln!("❌ --kv-quant: {e}");
+        std::process::exit(2);
+    }
+    #[cfg(feature = "llama")]
+    if let Err(e) = engine::llama::parse_mtp(&cli.mtp) {
+        eprintln!("❌ --mtp: {e}");
+        std::process::exit(2);
+    }
+    std::env::set_var("SHIMMY_MTP", &cli.mtp);
+    if cli.kv_quant.eq_ignore_ascii_case("auto") {
+        std::env::remove_var("SHIMMY_KV_QUANT");
+    } else {
+        std::env::set_var("SHIMMY_KV_QUANT", &cli.kv_quant);
     }
     if let Some(chunk) = cli.prefill_chunk {
         std::env::set_var("SHIMMY_PREFILL_CHUNK", chunk.to_string());
@@ -216,9 +241,10 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Choose the execution engine once at startup.
+    let engine_kind = selected_engine(&cli.engine, cli.legacy);
     let engine: Box<dyn engine::InferenceEngine> = build_engine(
+        engine_kind,
         cli.gpu_backend.as_deref(),
-        cli.legacy,
         cli.cpu_moe,
         cli.n_cpu_moe,
     );
@@ -275,7 +301,7 @@ async fn main() -> anyhow::Result<()> {
                 });
 
             // Print startup diagnostics before server starts
-            let use_airframe = airframe_engine_selected(cli.legacy);
+            let use_airframe = engine_kind == EngineKind::Airframe;
             print_startup_diagnostics(
                 env!("CARGO_PKG_VERSION"),
                 cli.gpu_backend.as_deref(),
@@ -285,16 +311,25 @@ async fn main() -> anyhow::Result<()> {
                 use_airframe,
                 &cli.kv_quant,
             );
+            #[cfg(feature = "llama")]
+            if engine_kind == EngineKind::Llama {
+                println!(
+                    "🦙 Backend: llama.cpp ({}), KV cache: {}, MTP: {}",
+                    engine::llama::compiled_backend(),
+                    cli.kv_quant,
+                    cli.mtp
+                );
+            }
             println!("🚀 Starting server on {}", addr);
 
             // Auto-register discovered models if we only have the default
             let manual_count = state.registry.list().len();
-            if manual_count <= 1 && !airframe_engine_selected(cli.legacy) {
+            if manual_count <= 1 && engine_kind != EngineKind::Airframe {
                 // Only the default phi3-lora entry and not using Airframe
                 // Create new engine with same configuration for auto-discovery state.
                 let enhanced_engine: Box<dyn engine::InferenceEngine> = build_engine(
+                    engine_kind,
                     cli.gpu_backend.as_deref(),
-                    cli.legacy,
                     cli.cpu_moe,
                     cli.n_cpu_moe,
                 );
@@ -524,6 +559,18 @@ async fn main() -> anyhow::Result<()> {
         cli::Command::GpuInfo => {
             println!("🖥️  GPU Backend Information");
             println!();
+            println!("🎛️  Selected engine: {:?}", engine_kind);
+
+            #[cfg(feature = "llama")]
+            {
+                println!(
+                    "🦙 llama.cpp Engine: ✅ Enabled (backend: {})",
+                    engine::llama::compiled_backend()
+                );
+                println!(
+                    "   GPU backends are chosen at build time: --features llama-cuda | llama-vulkan | llama-metal"
+                );
+            }
 
             // Airframe engine (default in v2.0): adapter selected at runtime via wgpu
             #[cfg(feature = "airframe")]

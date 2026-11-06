@@ -109,4 +109,6 @@ pub trait LoadedModel: Send + Sync {
 pub mod adapter;
 #[cfg(feature = "airframe")]
 pub mod airframe;
+#[cfg(feature = "llama")]
+pub mod llama;
 pub mod safetensors_native;

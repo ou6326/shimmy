@@ -13,22 +13,12 @@ pub fn shimmy_ctx_len() -> usize {
         .unwrap_or(2048)
 }
 
-/// Read the GGUF `tokenizer.chat_template` (real Jinja) from a model file, using
-/// airframe's metadata parser. Returns None for non-GGUF/absent. This is the
-/// source of the REAL chat template that prompt_render's Jinja-first path uses.
-#[cfg(feature = "airframe")]
+/// Read the GGUF `tokenizer.chat_template` (real Jinja) from a model file. Returns
+/// None for non-GGUF/absent. This is the source of the REAL chat template that
+/// prompt_render's Jinja-first path uses. Engine-independent and cached per path,
+/// since it runs on every request.
 pub fn read_chat_template(path: &std::path::Path) -> Option<String> {
-    use std::io::BufReader;
-    let f = std::fs::File::open(path).ok()?;
-    let mut r = BufReader::new(f);
-    let meta = airframe::backend::bindless::metadata::BindlessMetadata::new(&mut r);
-    meta.to_model_spec().chat_template
-}
-
-/// Airframe-independent fallback (no-op) for non-airframe builds.
-#[cfg(not(feature = "airframe"))]
-pub fn read_chat_template(_path: &std::path::Path) -> Option<String> {
-    None
+    crate::gguf_meta::chat_template(path)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

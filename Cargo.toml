@@ -21,16 +21,17 @@ include = [
 ]
 
 [features]
-default = ["airframe"]  # Airframe WebGPU engine; use --no-default-features for CPU-only
-airframe = ["dep:airframe"]  # Airframe native GPU engine
+default = ["airframe", "llama"]  # llama.cpp is the default engine when compiled in
+airframe = ["dep:airframe"]  # Airframe native GPU engine (select with --engine airframe)
 # CI-safe build — no GPU hardware required
 fast = []
 coverage = []
-# Deprecated stubs — llama.cpp removed in v2.0
-llama = []
-llama-cuda = []
-llama-vulkan = []
-llama-opencl = []
+# llama.cpp engine (upstream llama-cpp-2 bindings); GPU backends are build-time choices
+llama = ["dep:llama-cpp-2"]
+llama-cuda = ["llama", "llama-cpp-2/cuda"]
+llama-vulkan = ["llama", "llama-cpp-2/vulkan"]
+llama-opencl = ["llama", "llama-cpp-2/opencl"]
+llama-metal = ["llama", "llama-cpp-2/metal"]
 
 [dependencies]
 anyhow = "1"
@@ -38,7 +39,7 @@ axum = { version = "0.7", features = ["http1", "json", "ws", "macros"] }
 async-trait = "0.1"
 bytes = "1"
 chrono = { version = "0.4", features = ["serde"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 futures-util = "0.3"
 lazy_static = "1.5"
 memmap2 = "0.9"
@@ -65,6 +66,9 @@ reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], defau
 
 # Airframe native GPU inference — public crate on crates.io
 airframe = { version = "0.4.4", optional = true, features = ["isf"] }
+
+# llama.cpp bindings (upstream utilityai/llama-cpp-rs; MoE CPU offload is built in)
+llama-cpp-2 = { version = "0.1.161", optional = true }
 
 # Read persisted OLLAMA_MODELS from the registry for Ollama model discovery
 [target.'cfg(windows)'.dependencies]
