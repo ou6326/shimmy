@@ -294,6 +294,64 @@ async fn browser_origins_are_explicit_and_preflight_does_not_run_generation() {
     assert_eq!(response.status(), 403);
 }
 
+fn origin_request(host: &str, origin: &str) -> axum::http::Request<axum::body::Body> {
+    axum::http::Request::builder()
+        .uri("/v1/models")
+        .header("Host", host)
+        .header("Origin", origin)
+        .body(axum::body::Body::empty())
+        .unwrap()
+}
+
+#[tokio::test]
+async fn chat_page_is_public_and_its_same_origin_requests_pass() {
+    use tower::ServiceExt;
+    for path in ["/", "/chat"] {
+        let response = secured_router()
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri(path)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200, "{path}");
+        assert!(response.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("connect-src 'self'"));
+    }
+
+    let local = || {
+        let (state, _) = state();
+        shimmy::server::router(
+            state,
+            shimmy::security::ApiSecurity::new(None, vec![]).unwrap(),
+        )
+    };
+    for (host, origin, expected) in [
+        ("127.0.0.1:11435", "http://127.0.0.1:11435", 200),
+        ("localhost:11435", "http://localhost:11435", 200),
+        ("[::1]:11435", "http://[::1]:11435", 200),
+        // Different port, or a page on another host.
+        ("127.0.0.1:11435", "http://127.0.0.1:3000", 403),
+        ("127.0.0.1:11435", "https://untrusted.example", 403),
+        // DNS rebinding: the attacker's name in both headers, no API key.
+        ("evil.example:11435", "http://evil.example:11435", 403),
+    ] {
+        let response = local().oneshot(origin_request(host, origin)).await.unwrap();
+        assert_eq!(response.status(), expected, "{host} {origin}");
+    }
+
+    // With an API key a same-origin page on any host still has to authenticate.
+    let response = secured_router()
+        .oneshot(origin_request("box.lan:11435", "http://box.lan:11435"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+}
+
 #[tokio::test]
 async fn anthropic_api_key_header_is_accepted() {
     use tower::ServiceExt;

@@ -102,6 +102,8 @@ async fn metrics_endpoint(State(state): State<Arc<AppState>>) -> Json<Value> {
 pub fn router(state: Arc<AppState>, security: crate::security::ApiSecurity) -> Router {
     #[allow(unused_mut)]
     let mut app = Router::new()
+        .route(crate::webui::PATHS[0], get(crate::webui::chat_page))
+        .route(crate::webui::PATHS[1], get(crate::webui::chat_page))
         .route("/health", get(health_check))
         .route("/docs", get(crate::openapi::docs))
         .route("/openapi.json", get(crate::openapi::openapi_json))

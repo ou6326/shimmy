@@ -24,6 +24,7 @@ pub mod security;
 pub mod server;
 pub mod templates;
 pub mod tools;
+pub mod webui;
 pub mod util {
     pub mod diag;
     pub mod memory;

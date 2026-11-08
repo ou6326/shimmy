@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>shimmy chat</title>
+<style>
+:root {
+  --bg: #fafafa; --panel: #ffffff; --fg: #1d1d1f; --muted: #6e6e73; --border: #e2e2e6;
+  --accent: #2f6fde; --accent-fg: #ffffff; --user: #eef3fd; --code: #f3f3f6; --danger: #c62828;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161618; --panel: #1f1f22; --fg: #ececf0; --muted: #9a9aa2; --border: #34343a;
+    --accent: #5b8ff0; --accent-fg: #0b0b0d; --user: #23304a; --code: #2a2a2f; --danger: #ef6b6b;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  display: flex; flex-direction: column; }
+header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px;
+  border-bottom: 1px solid var(--border); background: var(--panel); }
+header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
+select, input, textarea, button { font: inherit; color: inherit; }
+select, input[type=number], input[type=password], textarea {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+button { border: 1px solid var(--border); background: var(--panel); border-radius: 6px;
+  padding: 5px 12px; cursor: pointer; }
+button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }
+.spacer { flex: 1; }
+details.settings { position: relative; }
+details.settings > summary { list-style: none; cursor: pointer; border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 12px; }
+details.settings > summary::-webkit-details-marker { display: none; }
+.settings-panel { position: absolute; right: 0; top: 38px; z-index: 5; width: min(360px, 90vw);
+  background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px;
+  display: grid; gap: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.15); }
+.settings-panel label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.settings-panel label.inline { display: flex; align-items: center; gap: 8px; color: var(--fg); }
+.settings-panel textarea { min-height: 70px; resize: vertical; color: var(--fg); }
+main { flex: 1; overflow-y: auto; padding: 16px; }
+.thread { max-width: 860px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.msg { padding: 10px 14px; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.user { background: var(--user); align-self: flex-end; max-width: 85%; }
+.msg.assistant { background: var(--panel); border: 1px solid var(--border); }
+.msg.error { color: var(--danger); border: 1px solid var(--danger); background: transparent; }
+.msg pre { background: var(--code); padding: 10px; border-radius: 6px; overflow-x: auto;
+  white-space: pre; margin: 6px 0; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+.msg code { background: var(--code); padding: 1px 4px; border-radius: 4px;
+  font: 13px ui-monospace, Consolas, monospace; }
+.msg pre code { background: none; padding: 0; }
+.msg details.think { color: var(--muted); border-left: 3px solid var(--border); padding-left: 10px;
+  margin-bottom: 6px; }
+.msg details.think summary { cursor: pointer; font-size: 13px; }
+.meta { font-size: 12px; color: var(--muted); margin-top: 6px; white-space: normal; }
+.empty { color: var(--muted); text-align: center; margin-top: 18vh; }
+footer { border-top: 1px solid var(--border); background: var(--panel); padding: 10px 16px; }
+.composer { max-width: 860px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
+.composer textarea { flex: 1; resize: none; min-height: 42px; max-height: 40vh; padding: 9px 10px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>shimmy</h1>
+  <select id="model" title="Model"></select>
+  <span class="spacer"></span>
+  <button id="clear" type="button">New chat</button>
+  <details class="settings">
+    <summary>Settings</summary>
+    <div class="settings-panel">
+      <label>System prompt<textarea id="system" placeholder="(none)"></textarea></label>
+      <label>Temperature<input id="temperature" type="number" min="0" max="2" step="0.1" value="0.7"></label>
+      <label>Max tokens<input id="max_tokens" type="number" min="1" step="1" value="1024"></label>
+      <label class="inline"><input id="thinking" type="checkbox"> Enable thinking (templates with an enable_thinking switch)</label>
+      <label>API key (only when SHIMMY_API_KEY is set)<input id="apikey" type="password" autocomplete="off"></label>
+    </div>
+  </details>
+</header>
+<main id="scroll"><div class="thread" id="thread"></div></main>
+<footer>
+  <form class="composer" id="form">
+    <textarea id="input" rows="1" placeholder="Message (Enter to send, Shift+Enter for a new line)"></textarea>
+    <button id="send" class="primary" type="submit">Send</button>
+  </form>
+</footer>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("shimmy." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem("shimmy." + k, JSON.stringify(v)); } catch {} },
+};
+
+let messages = store.get("messages", []);
+let controller = null;
+
+for (const id of ["system", "temperature", "max_tokens", "apikey"]) {
+  $(id).value = store.get(id, $(id).value);
+  $(id).addEventListener("change", () => store.set(id, $(id).value));
+}
+$("thinking").checked = store.get("thinking", false);
+$("thinking").addEventListener("change", () => store.set("thinking", $("thinking").checked));
+$("model").addEventListener("change", () => store.set("model", $("model").value));
+
+function headers() {
+  const h = { "Content-Type": "application/json" };
+  const key = $("apikey").value.trim();
+  if (key) h.Authorization = "Bearer " + key;
+  return h;
+}
+
+async function loadModels() {
+  const sel = $("model");
+  try {
+    const r = await fetch("/v1/models", { headers: headers() });
+    if (!r.ok) throw new Error(r.status === 401 ? "API key required (Settings)" : "HTTP " + r.status);
+    const ids = (await r.json()).data.map((m) => m.id).sort();
+    sel.replaceChildren(...ids.map((id) => new Option(id, id)));
+    const saved = store.get("model", "");
+    if (ids.includes(saved)) sel.value = saved;
+    if (!ids.length) sel.replaceChildren(new Option("(no models found)", ""));
+  } catch (e) {
+    sel.replaceChildren(new Option("(" + e.message + ")", ""));
+  }
+}
+$("apikey").addEventListener("change", loadModels);
+
+// Minimal, safe rendering: escape everything, then turn ``` fences and `code` into elements.
+function renderText(el, text) {
+  el.replaceChildren();
+  const parts = text.split(/```/);
+  parts.forEach((part, i) => {
+    if (i % 2 === 1) {
+      const pre = document.createElement("pre");
+      const code = document.createElement("code");
+      code.textContent = part.replace(/^[^\n]*\n/, (first) => (/^\w[\w+-]*\n$/.test(first) ? "" : first));
+      pre.append(code);
+      el.append(pre);
+    } else {
+      part.split(/(`[^`\n]+`)/).forEach((seg) => {
+        if (/^`[^`\n]+`$/.test(seg)) {
+          const c = document.createElement("code");
+          c.textContent = seg.slice(1, -1);
+          el.append(c);
+        } else if (seg) {
+          el.append(document.createTextNode(seg));
+        }
+      });
+    }
+  });
+}
+
+// Split "<think>...</think>answer". Some templates (Qwen3.5) put the opening
+// <think> in the prompt, so the output starts inside the thought and only the
+// closing tag appears. `streaming` = thinking was requested and the reply is
+// still arriving: until </think> shows up, treat the text as an open thought.
+function splitThinking(text, streaming) {
+  const m = text.match(/^\s*(?:<think>)?([\s\S]*?)<\/think>([\s\S]*)$/);
+  if (m) return { think: m[1].trim(), answer: m[2].replace(/^\s+/, ""), open: false };
+  const o = text.match(/^\s*<think>([\s\S]*)$/);
+  if (o) return { think: o[1].trim(), answer: "", open: true };
+  if (streaming) return { think: text.trim(), answer: "", open: true };
+  return { think: null, answer: text, open: false };
+}
+
+function renderAssistant(box, text, meta, streaming) {
+  box.replaceChildren();
+  const { think, answer, open } = splitThinking(text, streaming);
+  if (think !== null) {
+    const d = document.createElement("details");
+    d.className = "think";
+    d.open = open;
+    const s = document.createElement("summary");
+    s.textContent = open ? "Thinking…" : "Thoughts";
+    const body = document.createElement("div");
+    body.textContent = think;
+    d.append(s, body);
+    box.append(d);
+  }
+  const ans = document.createElement("div");
+  renderText(ans, answer);
+  box.append(ans);
+  if (meta) {
+    const m = document.createElement("div");
+    m.className = "meta";
+    m.textContent = meta;
+    box.append(m);
+  }
+}
+
+function addBubble(role, text, meta) {
+  const box = document.createElement("div");
+  box.className = "msg " + role;
+  if (role === "assistant") renderAssistant(box, text, meta);
+  else box.textContent = text;
+  $("thread").append(box);
+  return box;
+}
+
+function renderAll() {
+  $("thread").replaceChildren();
+  if (!messages.length) {
+    const e = document.createElement("div");
+    e.className = "empty";
+    e.textContent = "Pick a model and start chatting.";
+    $("thread").append(e);
+  }
+  for (const m of messages) addBubble(m.role, m.content, m.meta);
+  scrollDown(true);
+}
+
+function scrollDown(force) {
+  const s = $("scroll");
+  if (force || s.scrollHeight - s.scrollTop - s.clientHeight < 120) s.scrollTop = s.scrollHeight;
+}
+
+function setBusy(busy) {
+  $("send").textContent = busy ? "Stop" : "Send";
+  $("send").classList.toggle("primary", !busy);
+  $("clear").disabled = busy;
+}
+
+async function send(text) {
+  const model = $("model").value;
+  if (!model) { addBubble("error", "No model selected."); return; }
+  if (!messages.length) $("thread").replaceChildren();
+  messages.push({ role: "user", content: text });
+  addBubble("user", text);
+  store.set("messages", messages);
+
+  const box = addBubble("assistant", "");
+  scrollDown(true);
+  const sys = $("system").value.trim();
+  const body = {
+    model,
+    messages: (sys ? [{ role: "system", content: sys }] : []).concat(
+      messages.map(({ role, content }) => ({ role, content }))),
+    stream: true,
+    stream_options: { include_usage: true },
+    temperature: Number($("temperature").value),
+    max_tokens: Number($("max_tokens").value),
+    chat_template_kwargs: { enable_thinking: $("thinking").checked },
+  };
+
+  controller = new AbortController();
+  setBusy(true);
+  let text_out = "", usage = null, finish = null, first = 0;
+  const started = performance.now();
+  try {
+    const r = await fetch("/v1/chat/completions", {
+      method: "POST", headers: headers(), body: JSON.stringify(body), signal: controller.signal,
+    });
+    if (!r.ok) {
+      let msg = "HTTP " + r.status;
+      try { msg += ": " + ((await r.json()).error?.message ?? ""); } catch {}
+      throw new Error(msg);
+    }
+    const reader = r.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    outer: for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, nl).replace(/\r$/, "");
+        buf = buf.slice(nl + 1);
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") break outer;
+        let chunk;
+        try { chunk = JSON.parse(data); } catch { continue; }
+        if (chunk.error) throw new Error(chunk.error.message || "Generation failed");
+        if (chunk.usage) usage = chunk.usage;
+        const choice = chunk.choices && chunk.choices[0];
+        if (!choice) continue;
+        if (choice.finish_reason) finish = choice.finish_reason;
+        const piece = choice.delta && choice.delta.content;
+        if (piece) {
+          if (!first) first = performance.now();
+          text_out += piece;
+          renderAssistant(box, text_out, null, body.chat_template_kwargs.enable_thinking);
+          scrollDown(false);
+        }
+      }
+    }
+  } catch (e) {
+    if (e.name !== "AbortError") {
+      box.remove();
+      messages.pop();
+      store.set("messages", messages);
+      addBubble("error", e.message);
+      controller = null;
+      setBusy(false);
+      return;
+    }
+    finish = "stopped";
+  }
+  controller = null;
+  setBusy(false);
+
+  const end = performance.now();
+  const bits = [];
+  if (usage) {
+    bits.push(usage.prompt_tokens + " prompt + " + usage.completion_tokens + " tokens");
+    if (first && usage.completion_tokens > 1 && end > first) {
+      bits.push(((usage.completion_tokens - 1) / ((end - first) / 1000)).toFixed(1) + " tok/s");
+    }
+  }
+  if (first) bits.push("first token " + ((first - started) / 1000).toFixed(2) + " s");
+  if (finish && finish !== "stop") bits.push(finish);
+  const meta = bits.join(" · ");
+  renderAssistant(box, text_out, meta);
+  messages.push({ role: "assistant", content: text_out, meta });
+  store.set("messages", messages);
+}
+
+$("form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  if (controller) { controller.abort(); return; }
+  const text = $("input").value.trim();
+  if (!text) return;
+  $("input").value = "";
+  autosize();
+  send(text);
+});
+$("input").addEventListener("keydown", (ev) => {
+  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault();
+    $("form").requestSubmit();
+  }
+});
+function autosize() {
+  const t = $("input");
+  t.style.height = "auto";
+  t.style.height = t.scrollHeight + 2 + "px";
+}
+$("input").addEventListener("input", autosize);
+$("clear").addEventListener("click", () => { messages = []; store.set("messages", messages); renderAll(); });
+
+renderAll();
+loadModels();
+</script>
+</body>
+</html>

@@ -19,6 +19,7 @@ mod prompt_render;
 mod security;
 mod server;
 mod templates;
+mod webui;
 mod util {
     pub mod diag;
     pub mod memory;

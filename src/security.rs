@@ -91,12 +91,61 @@ impl ApiSecurity {
     }
 }
 
+impl ApiSecurity {
+    /// A browser request from a page this server served (the built-in chat UI).
+    ///
+    /// Origin must equal `scheme://Host`. Without an API key the Host must also be
+    /// a loopback name or address: a DNS-rebinding page keeps its own host name in
+    /// both headers, so a match on `evil.example` alone would let it in.
+    fn same_origin(&self, req: &Request, origin: &HeaderValue) -> bool {
+        let (Some(origin), Some(host)) = (
+            origin.to_str().ok(),
+            req.headers()
+                .get(header::HOST)
+                .and_then(|h| h.to_str().ok()),
+        ) else {
+            return false;
+        };
+        let Some(rest) = origin
+            .strip_prefix("http://")
+            .or_else(|| origin.strip_prefix("https://"))
+        else {
+            return false;
+        };
+        rest.eq_ignore_ascii_case(host) && (self.api_key.is_some() || is_loopback_host(host))
+    }
+}
+
+/// `localhost`, `127.x.x.x` or `[::1]`, with or without a port.
+fn is_loopback_host(host: &str) -> bool {
+    let name = if let Some(v6) = host.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        host.rsplit_once(':').map_or(host, |(name, port)| {
+            if port.bytes().all(|b| b.is_ascii_digit()) {
+                name
+            } else {
+                host
+            }
+        })
+    };
+    name.eq_ignore_ascii_case("localhost")
+        || name
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// GET routes that carry no data: health and the built-in chat page.
+fn is_public(req: &Request) -> bool {
+    let path = req.uri().path();
+    req.method() == Method::GET && (path == "/health" || crate::webui::PATHS.contains(&path))
+}
+
 pub async fn protect(State(policy): State<Arc<ApiSecurity>>, req: Request, next: Next) -> Response {
     let origin = req.headers().get(header::ORIGIN).cloned();
-    if origin
-        .as_ref()
-        .is_some_and(|origin| !policy.allowed_origins.contains(origin))
-    {
+    if origin.as_ref().is_some_and(|origin| {
+        !policy.allowed_origins.contains(origin) && !policy.same_origin(&req, origin)
+    }) {
         return (
             StatusCode::FORBIDDEN,
             Json(serde_json::json!({
@@ -111,9 +160,7 @@ pub async fn protect(State(policy): State<Arc<ApiSecurity>>, req: Request, next:
             return StatusCode::BAD_REQUEST.into_response();
         }
         StatusCode::NO_CONTENT.into_response()
-    } else if !(req.method() == Method::GET && req.uri().path() == "/health")
-        && !policy.authenticates(&req)
-    {
+    } else if !is_public(&req) && !policy.authenticates(&req) {
         let mut response = (StatusCode::UNAUTHORIZED, Json(serde_json::json!({
             "error": {"message": "Valid API credentials required", "type": "authentication_error"}
         }))).into_response();
