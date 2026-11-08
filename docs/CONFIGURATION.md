@@ -33,7 +33,7 @@ This guide covers all configuration options for Shimmy.
   export SHIMMY_ENGINE_BACKEND=airframe
   ```
 
-- **`SHIMMY_MAX_CTX`**: Maximum context window in tokens. Default: model native (typically 2048).
+- **`SHIMMY_MAX_CTX`**: Maximum context window in tokens (same as `--ctx`). Default: 8192, capped at the model's trained context by the llama.cpp engine.
   Set higher values to enable YaRN RoPE scaling for extended context.
   ```bash
   export SHIMMY_MAX_CTX=4096   # 4K context

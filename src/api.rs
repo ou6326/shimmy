@@ -135,16 +135,20 @@ pub async fn generate(
         let model_name = req.model.clone();
         tokio::spawn(async move {
             let tx_tokens = tx.clone();
-            if let Err(error) = loaded
-                .generate(
-                    &prompt_clone,
-                    opts_clone,
-                    Some(Box::new(move |tok| {
-                        let _ = tx_tokens.send(tok);
-                    })),
-                )
-                .await
-            {
+            let generation = loaded.generate(
+                &prompt_clone,
+                opts_clone,
+                Some(Box::new(move |tok| {
+                    let _ = tx_tokens.send(tok);
+                })),
+            );
+            // A dropped receiver means the client left: dropping the generation
+            // future cancels the decode.
+            let result = tokio::select! {
+                result = generation => result,
+                () = tx.closed() => return,
+            };
+            if let Err(error) = result {
                 tracing::error!(
                     "Streaming generation failed for model '{}': {}",
                     model_name,
@@ -271,16 +275,18 @@ async fn handle_ws_generate(state: Arc<AppState>, mut socket: WebSocket) {
         let tx_done = tx.clone();
         async move {
             let tx_tokens = tx.clone();
-            if let Err(error) = loaded
-                .generate(
-                    &prompt,
-                    internal,
-                    Some(Box::new(move |tok| {
-                        let _ = tx_tokens.send(tok);
-                    })),
-                )
-                .await
-            {
+            let generation = loaded.generate(
+                &prompt,
+                internal,
+                Some(Box::new(move |tok| {
+                    let _ = tx_tokens.send(tok);
+                })),
+            );
+            let result = tokio::select! {
+                result = generation => result,
+                () = tx_done.closed() => return,
+            };
+            if let Err(error) = result {
                 tracing::error!(
                     "WebSocket generation failed for model '{}': {}",
                     model_name,

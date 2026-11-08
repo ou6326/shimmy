@@ -256,33 +256,40 @@ pub async fn chat_completions(
                 "{}".to_string()
             }));
 
-            // Generate and stream tokens
-            let result = loaded
-                .generate_with_metadata(
-                    &prompt_clone,
-                    opts_clone,
-                    Some(Box::new(move |tok| {
-                        let chunk = ChatCompletionChunk {
-                            id: id_for_tokens.clone(),
-                            object: "chat.completion.chunk".to_string(),
-                            created: timestamp,
-                            model: model_for_tokens.clone(),
-                            choices: vec![ChunkChoice {
-                                index: 0,
-                                delta: Delta {
-                                    role: None,
-                                    content: Some(tok),
-                                },
-                                finish_reason: None,
-                            }],
-                        };
-                        let _ = tx_tokens.send(serde_json::to_string(&chunk).unwrap_or_else(|e| {
-                            tracing::error!("Failed to serialize chunk: {}", e);
-                            "{}".to_string()
-                        }));
-                    })),
-                )
-                .await;
+            // Generate and stream tokens. If the client disconnects, the SSE
+            // stream (our receiver) is dropped: stop waiting, which drops the
+            // generation future and lets the engine cancel the decode.
+            let generation = loaded.generate_with_metadata(
+                &prompt_clone,
+                opts_clone,
+                Some(Box::new(move |tok| {
+                    let chunk = ChatCompletionChunk {
+                        id: id_for_tokens.clone(),
+                        object: "chat.completion.chunk".to_string(),
+                        created: timestamp,
+                        model: model_for_tokens.clone(),
+                        choices: vec![ChunkChoice {
+                            index: 0,
+                            delta: Delta {
+                                role: None,
+                                content: Some(tok),
+                            },
+                            finish_reason: None,
+                        }],
+                    };
+                    let _ = tx_tokens.send(serde_json::to_string(&chunk).unwrap_or_else(|e| {
+                        tracing::error!("Failed to serialize chunk: {}", e);
+                        "{}".to_string()
+                    }));
+                })),
+            );
+            let result = tokio::select! {
+                result = generation => result,
+                () = tx.closed() => {
+                    tracing::info!("Client disconnected; generation cancelled");
+                    return;
+                }
+            };
 
             let result = match result {
                 Ok(output) => output,

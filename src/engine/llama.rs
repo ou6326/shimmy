@@ -22,6 +22,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tracing::info;
 
+mod session;
+use session::{Ctx, Session};
+
 /// Maximum prompt tokens submitted per `llama_decode` call.
 const MAX_BATCH: usize = 2048;
 /// Repetition-penalty window, as in llama.cpp's default sampler settings.
@@ -285,7 +288,19 @@ struct Lora(LlamaLoraAdapter);
 // access is serialised by the `generation` mutex of the owning `LoadedLlama`.
 unsafe impl Send for Lora {}
 
+/// What generation mutates, behind one lock: contexts must not be created in
+/// parallel from one model (see `LlamaModel::new_context`), a context runs one
+/// batch at a time, and the LoRA adapter needs `&mut`.
+struct GenState {
+    /// Declared first so the context is freed before the LoRA adapter it uses.
+    session: Option<Session>,
+    lora: Option<Lora>,
+}
+
 struct LoadedLlama {
+    /// Declared first: the resident context borrows `model` (its lifetime is
+    /// erased to `'static`) and must be dropped before it.
+    generation: Mutex<GenState>,
     spec: ModelSpec,
     model: LlamaModel,
     kv: KvTypes,
@@ -293,9 +308,6 @@ struct LoadedLlama {
     mtp: Option<MtpConfig>,
     /// Flipped after MTP fails once, so later requests go straight to plain decoding.
     mtp_failed: AtomicBool,
-    /// Serialises generation: contexts must not be created in parallel from one
-    /// model (see `LlamaModel::new_context`), and the LoRA adapter needs `&mut`.
-    generation: Mutex<Option<Lora>>,
 }
 
 impl LoadedLlama {
@@ -365,12 +377,15 @@ impl LoadedLlama {
         };
 
         Ok(Self {
+            generation: Mutex::new(GenState {
+                session: None,
+                lora,
+            }),
             spec,
             model,
             kv,
             mtp,
             mtp_failed: AtomicBool::new(false),
-            generation: Mutex::new(lora),
         })
     }
 
@@ -440,91 +455,151 @@ impl LoadedLlama {
         LlamaSampler::chain_simple(chain)
     }
 
+    fn n_ctx(&self) -> u32 {
+        u32::try_from(self.spec.ctx_len)
+            .unwrap_or(u32::MAX)
+            .min(self.model.n_ctx_train())
+            .max(512)
+    }
+
+    fn context_params(&self) -> LlamaContextParams {
+        let n_ctx = self.n_ctx();
+        let n_batch = n_ctx.min(MAX_BATCH as u32);
+        let threads = self.spec.n_threads.unwrap_or_else(default_thread_count);
+        let p = LlamaContextParams::default()
+            .with_n_ctx(NonZeroU32::new(n_ctx))
+            .with_n_batch(n_batch)
+            .with_n_ubatch(n_batch.min(512))
+            .with_n_threads(threads)
+            .with_n_threads_batch(threads);
+        match self.kv {
+            Some((k, v)) => p.with_type_k(k).with_type_v(v),
+            None => p,
+        }
+    }
+
+    /// Create the model's resident context (MTP target + draft when available).
+    fn new_session(&self, be: &LlamaBackend, lora: Option<&mut Lora>) -> Result<Session> {
+        let recurrent = self.model.is_recurrent() || self.model.is_hybrid();
+        let n_ctx = self.n_ctx();
+        if let Some(cfg) = self
+            .mtp
+            .filter(|_| !self.mtp_failed.load(Ordering::Relaxed))
+        {
+            match self.mtp_speculative(be, cfg) {
+                Ok(spec) => {
+                    info!(n_ctx, recurrent, mtp = cfg.n_max, "llama.cpp context ready");
+                    // SAFETY: only the lifetime changes. The session lives in
+                    // `LoadedLlama::generation`, which is dropped before `model`.
+                    let spec = unsafe {
+                        std::mem::transmute::<MtpSpeculative<'_>, MtpSpeculative<'static>>(spec)
+                    };
+                    return Ok(Session::new(Ctx::Mtp(spec), recurrent));
+                }
+                Err(e) => {
+                    tracing::warn!(
+                        "MTP unavailable for {}, using plain decoding: {e:#}",
+                        self.spec.name
+                    );
+                    self.mtp_failed.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+        let mut ctx = self
+            .model
+            .new_context(be, self.context_params())
+            .with_context(|| match self.kv {
+                Some((k, v)) => {
+                    format!("failed to create llama.cpp context (KV cache {k:?}/{v:?})")
+                }
+                None => "failed to create llama.cpp context".to_string(),
+            })?;
+        if let Some(Lora(adapter)) = lora {
+            ctx.lora_adapter_set(adapter, 1.0)
+                .map_err(|e| anyhow!("failed to attach LoRA adapter: {e:?}"))?;
+        }
+        info!(n_ctx, recurrent, "llama.cpp context ready");
+        // SAFETY: as above.
+        let ctx = unsafe { std::mem::transmute::<LlamaContext<'_>, LlamaContext<'static>>(ctx) };
+        Ok(Session::new(Ctx::Plain(ctx), recurrent))
+    }
+
     fn generate(
         &self,
         prompt: &str,
         opts: &GenOptions,
         on_token: Option<Box<dyn FnMut(String) + Send>>,
+        cancel: &AtomicBool,
     ) -> Result<GenerationOutput> {
         let be = backend()?;
-        let mut lora = self
-            .generation
-            .lock()
-            .map_err(|_| anyhow!("llama generation lock poisoned"))?;
-
+        // Rendering and tokenising don't touch the context: do them before queueing.
         let text = self.render_prompt(prompt, opts.raw_prompt);
         let tokens = self.tokenize(&text);
         if tokens.is_empty() {
             return Err(anyhow!("prompt produced no tokens"));
         }
-
-        let n_ctx = u32::try_from(self.spec.ctx_len)
-            .unwrap_or(u32::MAX)
-            .min(self.model.n_ctx_train())
-            .max(512);
+        let n_ctx = self.n_ctx();
         if tokens.len() >= n_ctx as usize {
             return Err(anyhow!(
                 "prompt is {} tokens but the context window is {n_ctx}; raise --ctx",
                 tokens.len()
             ));
         }
-        let n_batch = (n_ctx as usize).min(MAX_BATCH);
-        let threads = self.spec.n_threads.unwrap_or_else(default_thread_count);
-        let base_params = || {
-            let p = LlamaContextParams::default()
-                .with_n_ctx(NonZeroU32::new(n_ctx))
-                .with_n_batch(n_batch as u32)
-                .with_n_ubatch(n_batch.min(512) as u32)
-                .with_n_threads(threads)
-                .with_n_threads_batch(threads);
-            match self.kv {
-                Some((k, v)) => p.with_type_k(k).with_type_v(v),
-                None => p,
-            }
+
+        let mut state = self
+            .generation
+            .lock()
+            .map_err(|_| anyhow!("llama generation lock poisoned"))?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(anyhow!("request cancelled while queued"));
+        }
+        let GenState { session, lora } = &mut *state;
+        let session = match session {
+            Some(s) => s,
+            None => session.insert(self.new_session(be, lora.as_mut())?),
         };
-        let ctx_error = || match self.kv {
-            Some((k, v)) => format!("failed to create llama.cpp context (KV cache {k:?}/{v:?})"),
-            None => "failed to create llama.cpp context".to_string(),
-        };
+        let result = self.run(session, &tokens, opts, on_token, cancel);
+        if result.is_err() {
+            // The context may hold a half-decoded batch; start the next request clean.
+            session.clear();
+        }
+        result
+    }
+
+    fn run(
+        &self,
+        session: &mut Session,
+        tokens: &[LlamaToken],
+        opts: &GenOptions,
+        on_token: Option<Box<dyn FnMut(String) + Send>>,
+        cancel: &AtomicBool,
+    ) -> Result<GenerationOutput> {
+        let n_ctx = self.n_ctx() as usize;
+        let t_prefill = std::time::Instant::now();
+        let reused = session.reuse(tokens);
+        session.prefill(tokens, reused, n_ctx.min(MAX_BATCH))?;
+        info!(
+            prompt = tokens.len(),
+            reused,
+            ms = t_prefill.elapsed().as_millis() as u64,
+            "prefill"
+        );
 
         let run = Run {
-            tokens: &tokens,
-            n_ctx: n_ctx as usize,
-            n_batch,
+            n_ctx,
             max_tokens: opts.max_tokens,
+            cancel,
         };
         let mut stream = TextStream::new(&opts.stop_tokens, on_token);
         let mut sampler = self.sampler(opts);
+        sampler.accept_many(tokens.iter());
 
-        let mtp = self
-            .mtp
-            .filter(|_| !self.mtp_failed.load(Ordering::Relaxed));
-        let mtp_spec = mtp.and_then(|cfg| match self.mtp_speculative(be, cfg, &base_params) {
-            Ok(spec) => Some(spec),
-            Err(e) => {
-                tracing::warn!(
-                    "MTP unavailable for {}, using plain decoding: {e:#}",
-                    self.spec.name
-                );
-                self.mtp_failed.store(true, Ordering::Relaxed);
-                None
-            }
-        });
-
-        let outcome = match mtp_spec {
-            Some(spec) => self.decode_mtp(spec, &run, &mut sampler, &mut stream)?,
-            None => {
-                let mut ctx = self
-                    .model
-                    .new_context(be, base_params())
-                    .with_context(ctx_error)?;
-                if let Some(Lora(adapter)) = lora.as_mut() {
-                    ctx.lora_adapter_set(adapter, 1.0)
-                        .map_err(|e| anyhow!("failed to attach LoRA adapter: {e:?}"))?;
-                }
-                self.decode_plain(ctx, &run, &mut sampler, &mut stream)?
-            }
-        };
+        let Session { ctx, cached, .. } = &mut *session;
+        let outcome = match ctx {
+            Ctx::Plain(ctx) => self.decode_plain(ctx, cached, &run, &mut sampler, &mut stream),
+            Ctx::Mtp(spec) => self.decode_mtp(spec, cached, &run, &mut sampler, &mut stream),
+        }?;
+        session.settle();
 
         Ok(GenerationOutput {
             text: stream.finish(),
@@ -543,17 +618,16 @@ impl LoadedLlama {
         &'m self,
         be: &LlamaBackend,
         cfg: MtpConfig,
-        base_params: &dyn Fn() -> LlamaContextParams,
     ) -> Result<MtpSpeculative<'m>> {
         let target = self
             .model
-            .new_context(be, base_params().with_n_rs_seq(cfg.n_max as u32))
+            .new_context(be, self.context_params().with_n_rs_seq(cfg.n_max as u32))
             .context("failed to create MTP target context")?;
         let draft = self
             .model
             .new_context_with_ctx_other(
                 be,
-                base_params()
+                self.context_params()
                     .with_context_type(LlamaContextType::Mtp)
                     .with_n_rs_seq(0),
                 &target,
@@ -571,49 +645,30 @@ impl LoadedLlama {
         .map_err(|e| anyhow!("{e}"))
     }
 
-    /// Fill `batch` with prompt chunk `idx`; only the final prompt token needs logits.
-    fn prompt_chunk(
-        run: &Run,
-        batch: &mut LlamaBatch,
-        idx: usize,
-        chunk: &[LlamaToken],
-    ) -> Result<()> {
-        batch.clear();
-        for (i, &token) in chunk.iter().enumerate() {
-            let pos = idx * run.n_batch + i;
-            batch.add(token, pos as i32, &[0], pos == run.tokens.len() - 1)?;
-        }
-        Ok(())
-    }
-
+    /// `history` holds the tokens in the context (the prompt after prefill); every
+    /// decoded token is appended to it.
     fn decode_plain(
         &self,
-        mut ctx: LlamaContext<'_>,
+        ctx: &mut LlamaContext<'static>,
+        history: &mut Vec<LlamaToken>,
         run: &Run,
         sampler: &mut LlamaSampler,
         stream: &mut TextStream,
     ) -> Result<Outcome> {
-        let mut batch = LlamaBatch::new(run.n_batch, 1);
-        for (idx, chunk) in run.tokens.chunks(run.n_batch).enumerate() {
-            Self::prompt_chunk(run, &mut batch, idx, chunk)?;
-            ctx.decode(&mut batch).context("prompt decode failed")?;
-        }
-        sampler.accept_many(run.tokens.iter());
-
         let vocab = self.model.vocab();
+        let mut batch = LlamaBatch::new(1, 1);
         let mut out = Outcome::default();
-        let mut n_cur = run.tokens.len();
         let t_decode = std::time::Instant::now();
-        while n_cur < run.n_ctx {
+        while history.len() < run.n_ctx {
             // `sample` also feeds the chosen token back into the sampler chain.
-            let token = sampler.sample(&ctx, -1);
-            if out.emit(&vocab, token, stream, run.max_tokens) {
+            let token = sampler.sample(ctx, -1);
+            if out.emit(&vocab, token, stream, run) {
                 break;
             }
             batch.clear();
-            batch.add(token, n_cur as i32, &[0], true)?;
+            batch.add(token, history.len() as i32, &[0], true)?;
             ctx.decode(&mut batch).context("token decode failed")?;
-            n_cur += 1;
+            history.push(token);
         }
         let secs = t_decode.elapsed().as_secs_f64();
         info!(
@@ -630,41 +685,32 @@ impl LoadedLlama {
     /// output follows the same distribution as plain decoding.
     fn decode_mtp(
         &self,
-        mut spec: MtpSpeculative<'_>,
+        spec: &mut MtpSpeculative<'static>,
+        history: &mut Vec<LlamaToken>,
         run: &Run,
         sampler: &mut LlamaSampler,
         stream: &mut TextStream,
     ) -> Result<Outcome> {
         let mtp_err = |e: llama_cpp_2::speculative::MtpSpeculativeError| anyhow!("MTP: {e}");
-        let mut batch = LlamaBatch::new(run.n_batch, 1);
-        // The draft head reads the target's hidden states, so it sees every batch
-        // right after the target decodes it.
-        for (idx, chunk) in run.tokens.chunks(run.n_batch).enumerate() {
-            Self::prompt_chunk(run, &mut batch, idx, chunk)?;
-            spec.target_context_mut()
-                .decode(&mut batch)
-                .context("prompt decode failed")?;
-            spec.process(&batch).map_err(mtp_err)?;
-        }
-        spec.begin(run.tokens).map_err(mtp_err)?;
-        sampler.accept_many(run.tokens.iter());
+        // Also clears a draft left pending by a previous request that stopped mid-verify.
+        spec.begin(history).map_err(mtp_err)?;
 
         let vocab = self.model.vocab();
+        let mut batch = LlamaBatch::new(MTP_MAX_DRAFT as usize + 1, 1);
         let mut out = Outcome::default();
         // Tokens at positions < n_cur (prompt + accepted output).
-        let mut history: Vec<LlamaToken> = run.tokens.to_vec();
-        let mut n_cur = run.tokens.len();
+        let mut n_cur = history.len();
         let t_decode = std::time::Instant::now();
         let mut id_last = sampler.sample(spec.target_context(), -1);
         let (mut drafted, mut accepted) = (0usize, 0usize);
 
         loop {
-            if out.emit(&vocab, id_last, stream, run.max_tokens) || n_cur >= run.n_ctx {
+            if out.emit(&vocab, id_last, stream, run) || n_cur >= run.n_ctx {
                 break;
             }
             let room = (run.max_tokens - out.completion_tokens).min(run.n_ctx - n_cur - 1);
             let mut draft = spec
-                .draft(n_cur as i32, id_last, &history)
+                .draft(n_cur as i32, id_last, history)
                 .map_err(mtp_err)?;
             let had_draft = !draft.is_empty();
             draft.truncate(room);
@@ -693,7 +739,7 @@ impl LoadedLlama {
                 let t = sampler.sample(spec.target_context(), n_ok as i32);
                 if n_ok < draft.len() && t == draft[n_ok] {
                     n_ok += 1;
-                    if out.emit(&vocab, t, stream, run.max_tokens) {
+                    if out.emit(&vocab, t, stream, run) {
                         stop = true;
                         break t;
                     }
@@ -705,6 +751,7 @@ impl LoadedLlama {
             drafted += draft.len();
             accepted += n_ok;
             if stop {
+                // The verify rows past `history` are dropped by `Session::settle`.
                 break;
             }
 
@@ -738,10 +785,10 @@ impl LoadedLlama {
 
 /// Per-request decoding limits shared by the plain and MTP loops.
 struct Run<'a> {
-    tokens: &'a [LlamaToken],
     n_ctx: usize,
-    n_batch: usize,
     max_tokens: usize,
+    /// Set when the client goes away.
+    cancel: &'a AtomicBool,
 }
 
 struct Outcome {
@@ -765,9 +812,13 @@ impl Outcome {
         vocab: &llama_cpp_2::vocab::LlamaVocab<'_>,
         token: LlamaToken,
         stream: &mut TextStream,
-        max_tokens: usize,
+        run: &Run,
     ) -> bool {
-        if self.completion_tokens >= max_tokens {
+        if self.completion_tokens >= run.max_tokens {
+            return true;
+        }
+        if run.cancel.load(Ordering::Relaxed) {
+            self.finish = "cancelled";
             return true;
         }
         self.completion_tokens += 1;
@@ -775,11 +826,21 @@ impl Outcome {
             self.finish = "stop";
             return true;
         }
-        self.completion_tokens >= max_tokens
+        self.completion_tokens >= run.max_tokens
     }
 }
 
 struct LlamaHandle(Arc<LoadedLlama>);
+
+/// Flags the running generation as cancelled when the request future is dropped
+/// (client disconnected): the blocking decode loop keeps running otherwise.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
 
 #[async_trait]
 impl LoadedModel for LlamaHandle {
@@ -803,7 +864,9 @@ impl LoadedModel for LlamaHandle {
     ) -> Result<GenerationOutput> {
         let model = self.0.clone();
         let prompt = prompt.to_string();
-        tokio::task::spawn_blocking(move || model.generate(&prompt, &opts, on_token))
+        let cancel = Arc::new(AtomicBool::new(false));
+        let _cancel_on_drop = CancelOnDrop(cancel.clone());
+        tokio::task::spawn_blocking(move || model.generate(&prompt, &opts, on_token, &cancel))
             .await
             .map_err(|e| anyhow!("llama.cpp generation task panicked: {e}"))?
     }

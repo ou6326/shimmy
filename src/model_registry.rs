@@ -3,14 +3,21 @@ use crate::auto_discovery::{DiscoveredModel, ModelAutoDiscovery};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, path::PathBuf};
 
+/// Context window used when neither `--ctx` nor `SHIMMY_MAX_CTX` is set. The
+/// llama.cpp engine keeps one resident context per model and reuses it across
+/// turns, so a chat history has to fit; the engine also caps it at the model's
+/// trained context.
+pub const DEFAULT_CTX_LEN: usize = 8192;
+
 /// Read `SHIMMY_MAX_CTX` env var and return a validated context window size.
-/// Accepted range: 512–131072 tokens. Defaults to 2048 when unset or invalid.
+/// Accepted range: 512–131072 tokens. Defaults to [`DEFAULT_CTX_LEN`] when unset
+/// or invalid.
 pub fn shimmy_ctx_len() -> usize {
     std::env::var("SHIMMY_MAX_CTX")
         .ok()
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|&c| (512..=131_072).contains(&c))
-        .unwrap_or(2048)
+        .unwrap_or(DEFAULT_CTX_LEN)
 }
 
 /// Read the GGUF `tokenizer.chat_template` (real Jinja) from a model file. Returns
@@ -243,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn test_to_spec_ctx_len_defaults_to_2048() {
+    fn test_to_spec_ctx_len_defaults_to_default_ctx_len() {
         let mut registry = Registry::new();
         let entry = ModelEntry {
             name: "ctx-model".to_string(),
@@ -256,7 +263,7 @@ mod tests {
         registry.register(entry);
 
         let spec = registry.to_spec("ctx-model").unwrap();
-        assert_eq!(spec.ctx_len, 2048);
+        assert_eq!(spec.ctx_len, shimmy_ctx_len());
     }
 
     #[test]
