@@ -542,6 +542,10 @@ mod tests {
             stream_options: None,
             chat_template_kwargs: None,
             reasoning_effort: None,
+            enable_thinking: None,
+            think: None,
+            thinking: None,
+            reasoning: None,
         };
 
         // Exercise handler code path (will gracefully fail due to no model)
@@ -624,6 +628,10 @@ mod tests {
             stream_options: None,
             chat_template_kwargs: None,
             reasoning_effort: None,
+            enable_thinking: None,
+            think: None,
+            thinking: None,
+            reasoning: None,
         };
 
         let _response = chat_completions(State(state), Json(request)).await;
@@ -667,6 +675,10 @@ mod tests {
             stream_options: None,
             chat_template_kwargs: None,
             reasoning_effort: None,
+            enable_thinking: None,
+            think: None,
+            thinking: None,
+            reasoning: None,
         };
 
         // Exercise streaming path (lines 132-213)
@@ -714,6 +726,10 @@ mod tests {
             stream_options: None,
             chat_template_kwargs: None,
             reasoning_effort: None,
+            enable_thinking: None,
+            think: None,
+            thinking: None,
+            reasoning: None,
         };
 
         // Exercise non-streaming path (lines 214-244)
@@ -1049,6 +1065,10 @@ mod tests {
             stream_options: None,
             chat_template_kwargs: None,
             reasoning_effort: None,
+            enable_thinking: None,
+            think: None,
+            thinking: None,
+            reasoning: None,
         };
 
         // Skip actual model loading in tests - models don't exist
@@ -1071,6 +1091,10 @@ mod tests {
             stream_options: None,
             chat_template_kwargs: None,
             reasoning_effort: None,
+            enable_thinking: None,
+            think: None,
+            thinking: None,
+            reasoning: None,
         };
 
         // Skip actual model loading in tests - models don't exist
@@ -1137,6 +1161,10 @@ mod tests {
             stream_options: None,
             chat_template_kwargs: None,
             reasoning_effort: None,
+            enable_thinking: None,
+            think: None,
+            thinking: None,
+            reasoning: None,
         };
 
         let _response = chat_completions(State(state), Json(invalid_request)).await;

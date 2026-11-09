@@ -105,17 +105,65 @@ pub struct ChatCompletionRequest {
     /// `{"enable_thinking": true}`.
     #[serde(default)]
     pub chat_template_kwargs: Option<serde_json::Map<String, serde_json::Value>>,
-    /// `none` turns thinking off; any other effort turns it on.
+    /// OpenAI reasoning effort; only consulted when no explicit switch is sent.
     #[serde(default)]
     pub reasoning_effort: Option<String>,
+    /// Top-level switch some clients send (vLLM / SGLang style).
+    #[serde(default)]
+    pub enable_thinking: Option<bool>,
+    /// Ollama-style switch.
+    #[serde(default)]
+    pub think: Option<bool>,
+    /// Anthropic-style `{"type": "enabled" | "disabled"}`.
+    #[serde(default)]
+    pub thinking: Option<serde_json::Value>,
+    /// OpenRouter-style `{"enabled": bool, "effort": "..."}`.
+    #[serde(default)]
+    pub reasoning: Option<serde_json::Value>,
+}
+
+/// `none` and `minimal` mean no reasoning, as in OpenAI's API; other efforts mean on.
+fn effort_enables_thinking(effort: &str) -> bool {
+    let e = effort.trim();
+    !(e.eq_ignore_ascii_case("none") || e.eq_ignore_ascii_case("minimal"))
 }
 
 impl ChatCompletionRequest {
-    /// Thinking switch requested by the client, if any.
+    /// Thinking switch requested by the client, if any. Explicit switches win over
+    /// an effort level, in this order: `chat_template_kwargs.enable_thinking`,
+    /// top-level `enable_thinking`, `think`, `thinking.type`, `reasoning.enabled`;
+    /// then `reasoning_effort` / `reasoning.effort`.
     pub fn thinking(&self) -> Option<bool> {
-        self.reasoning_effort
-            .as_deref()
-            .map(|e| !e.trim().eq_ignore_ascii_case("none"))
+        let kwarg = self
+            .chat_template_kwargs
+            .as_ref()
+            .and_then(|k| k.get("enable_thinking"))
+            .and_then(serde_json::Value::as_bool);
+        let thinking_type = self
+            .thinking
+            .as_ref()
+            .and_then(|t| t.get("type"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(|t| match t.trim().to_ascii_lowercase().as_str() {
+                "enabled" | "adaptive" => Some(true),
+                "disabled" => Some(false),
+                _ => None,
+            });
+        let reasoning = self.reasoning.as_ref();
+        let reasoning_enabled = reasoning
+            .and_then(|r| r.get("enabled"))
+            .and_then(serde_json::Value::as_bool);
+        let effort = self.reasoning_effort.as_deref().or_else(|| {
+            reasoning
+                .and_then(|r| r.get("effort"))
+                .and_then(serde_json::Value::as_str)
+        });
+        kwarg
+            .or(self.enable_thinking)
+            .or(self.think)
+            .or(thinking_type)
+            .or(reasoning_enabled)
+            .or_else(|| effort.map(effort_enables_thinking))
     }
 }
 
@@ -232,6 +280,64 @@ pub struct Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn thinking_of(body: serde_json::Value) -> Option<bool> {
+        serde_json::from_value::<ChatCompletionRequest>(body)
+            .unwrap()
+            .thinking()
+    }
+
+    #[test]
+    fn explicit_thinking_switches_beat_reasoning_effort() {
+        let base = || serde_json::json!({"model": "m", "messages": []});
+        // LiveCaptionsTranslator's body: every explicit switch says off, effort says low.
+        let mut client = base();
+        let extra = serde_json::json!({
+            "max_tokens": 128, "stream": false, "keep_alive": 600,
+            "think": false, "enable_thinking": false, "reasoning_effort": "low",
+            "reasoning": {"exclude": true, "enabled": false, "effort": "low"},
+            "thinking": {"type": "disabled"}
+        });
+        client
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        assert_eq!(thinking_of(client), Some(false));
+
+        let with = |k: &str, v: serde_json::Value| {
+            let mut b = base();
+            b[k] = v;
+            thinking_of(b)
+        };
+        assert_eq!(with("reasoning_effort", "low".into()), Some(true));
+        assert_eq!(with("reasoning_effort", "minimal".into()), Some(false));
+        assert_eq!(with("reasoning_effort", "None".into()), Some(false));
+        assert_eq!(with("enable_thinking", true.into()), Some(true));
+        assert_eq!(with("think", false.into()), Some(false));
+        assert_eq!(
+            with("thinking", serde_json::json!({"type": "disabled"})),
+            Some(false)
+        );
+        assert_eq!(
+            with("thinking", serde_json::json!({"type": "enabled"})),
+            Some(true)
+        );
+        assert_eq!(
+            with("reasoning", serde_json::json!({"effort": "high"})),
+            Some(true)
+        );
+        assert_eq!(
+            with("reasoning", serde_json::json!({"enabled": false})),
+            Some(false)
+        );
+        assert_eq!(thinking_of(base()), None);
+
+        // chat_template_kwargs is the most specific switch.
+        let mut b = base();
+        b["enable_thinking"] = false.into();
+        b["chat_template_kwargs"] = serde_json::json!({"enable_thinking": true});
+        assert_eq!(thinking_of(b), Some(true));
+    }
 
     #[test]
     fn test_completion_request_deserializes() {

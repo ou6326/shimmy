@@ -559,6 +559,10 @@ fn test_system_message_handling() {
         stream_options: None,
         chat_template_kwargs: None,
         reasoning_effort: None,
+        enable_thinking: None,
+        think: None,
+        thinking: None,
+        reasoning: None,
     };
     assert_eq!(req.messages.len(), 2);
     assert_eq!(req.messages[0].role, "system");
@@ -585,6 +589,10 @@ fn test_streaming_request_processing() {
         stream_options: None,
         chat_template_kwargs: None,
         reasoning_effort: None,
+        enable_thinking: None,
+        think: None,
+        thinking: None,
+        reasoning: None,
     };
     assert_eq!(req.stream, Some(true));
     assert_eq!(req.temperature, Some(0.3));
@@ -608,6 +616,10 @@ fn test_generation_options_parsing() {
         stream_options: None,
         chat_template_kwargs: None,
         reasoning_effort: None,
+        enable_thinking: None,
+        think: None,
+        thinking: None,
+        reasoning: None,
     };
     assert_eq!(req.stream, Some(true));
     assert_eq!(req.temperature, Some(0.8));
@@ -630,6 +642,10 @@ fn test_generation_options_parsing() {
         stream_options: None,
         chat_template_kwargs: None,
         reasoning_effort: None,
+        enable_thinking: None,
+        think: None,
+        thinking: None,
+        reasoning: None,
     };
     assert!(minimal.stream.is_none());
     assert!(minimal.temperature.is_none());
