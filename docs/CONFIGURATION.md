@@ -57,31 +57,25 @@ This guide covers all configuration options for Shimmy.
 
 ## Command Line Options
 
-### Server Configuration
+Run `shimmy --help` for the commands and `shimmy <command> --help` for their
+options. Options are grouped by where they apply:
 
-```bash
-shimmy serve [OPTIONS]
-```
+- **Global options** (every command, before or after it): `--model-dirs`.
+- **Server** (`serve` only): `--bind`, `--model-path`, `--lazy-load`.
+- **Engine** (commands that load a model: `serve`, `probe`, `bench`,
+  `generate`): `--engine`, `--legacy`, `--gpu-backend`, `--ctx`, `--kv-quant`.
+- **llama.cpp: model loading**: `--n-gpu-layers`/`--ngl`, `--main-gpu`,
+  `--split-mode`, `--tensor-split`, `--devices`, `--cpu-moe`, `--n-cpu-moe`,
+  `--cpu-tensor`, `--no-mmap`, `--mlock`.
+- **llama.cpp: context**: `--batch-size`, `--ubatch-size`, `--threads`,
+  `--threads-batch`, `--flash-attn`, `--no-kv-offload`, `--no-op-offload`,
+  `--rope-scaling`, `--rope-freq-base`, `--rope-freq-scale`, `--yarn-*`.
+- **llama.cpp: speculative decoding**: `--mtp`, `--mtp-p-min`.
+- **Airframe**: `--prefill-chunk`.
 
-**Options:**
-- `--bind <ADDRESS>`: Bind address (default: 127.0.0.1:11435)
-- `--port <PORT>`: Port number (overrides port in bind address)
-- `--workers <N>`: Number of worker threads (default: auto-detected)
-- `--max-connections <N>`: Maximum concurrent connections (default: 100)
-
-### Model Configuration
-
-```bash
-shimmy generate [OPTIONS]
-```
-
-**Options:**
-- `--model <NAME>`: Model name to use (default: "default")
-- `--prompt <TEXT>`: Input prompt
-- `--max-tokens <N>`: Maximum tokens to generate (default: 100)
-- `--temperature <F>`: Sampling temperature (default: 0.7)
-- `--top-p <F>`: Top-p sampling (default: 0.9)
-- `--top-k <N>`: Top-k sampling (default: 40)
+Engine options follow the command: `shimmy serve --kv-quant q8_0`, not
+`shimmy --kv-quant q8_0 serve`. Unset llama.cpp options keep llama.cpp's
+defaults; `shimmy gpu-info` lists the device indices `--devices` takes.
 
 ## Model Setup
 
@@ -136,13 +130,10 @@ export SHIMMY_CPU_THREADS=8
 
 ### Memory Management
 
-```bash
-# Limit memory usage (in MB)
-export SHIMMY_MAX_MEMORY=4096
-
-# Enable memory mapping for large models
-export SHIMMY_MMAP=true
-```
+The llama.cpp engine memory-maps model files. With every layer on the GPU the
+mapped file still shows up in the process working set (the OS can reclaim it);
+`--no-mmap` reads the file instead and frees the host copy after upload.
+`--kv-quant q8_0` (or `q4_0`) shrinks the KV cache.
 
 ### GPU Support
 
@@ -167,8 +158,9 @@ Check which GPU adapter was selected:
 shimmy gpu-info
 ```
 
-**Legacy llama.cpp GPU (CUDA, ROCm, Vulkan):**
-Available via `--legacy` flag or `SHIMMY_ENGINE_BACKEND=llama`. See `docs/MIGRATION_v2.md`.
+**llama.cpp (CUDA, Vulkan, Metal, OpenCL):**
+Builds with a `llama-*` feature use llama.cpp by default (`--engine auto`); the GPU
+backend is chosen at build time. See the llama.cpp option groups above.
 
 ## Security Considerations
 

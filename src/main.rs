@@ -174,17 +174,11 @@ fn selected_engine(requested: &str, legacy: bool) -> EngineKind {
 fn build_engine(
     kind: EngineKind,
     gpu_backend: Option<&str>,
-    cpu_moe: bool,
-    n_cpu_moe: Option<usize>,
+    #[cfg(feature = "llama")] llama: engine::llama::LlamaConfig,
 ) -> Box<dyn engine::InferenceEngine> {
-    let _ = (cpu_moe, n_cpu_moe); // only used by the llama.cpp engine
     match kind {
         #[cfg(feature = "llama")]
-        EngineKind::Llama => Box::new(engine::llama::LlamaEngine::new(
-            gpu_backend,
-            cpu_moe,
-            n_cpu_moe,
-        )),
+        EngineKind::Llama => Box::new(engine::llama::LlamaEngine::new(llama)),
         #[cfg(feature = "airframe")]
         EngineKind::Airframe => Box::new(engine::airframe::AirframeEngine::new()),
         _ => Box::new(engine::adapter::InferenceEngineAdapter::new_with_backend(
@@ -213,33 +207,28 @@ async fn main() -> anyhow::Result<()> {
     let cli = cli::Cli::parse();
 
     // Add custom model directories from command line to environment
-    if let Some(model_dirs) = &cli.model_dirs {
+    if let Some(model_dirs) = &cli.global.model_dirs {
         std::env::set_var("SHIMMY_MODEL_PATHS", model_dirs);
     }
 
-    // TurboShimmy: pass KV quant mode and tuning knobs to Airframe via env vars.
-    // Airframe reads these directly; setting them here ensures CLI flags take precedence
-    // over any existing env vars while still allowing env-var-only configuration.
+    // Engine options come with the commands that load a model; the others still
+    // build an engine (with defaults) for the registry.
+    let eng = cli.cmd.engine_args().cloned().unwrap_or_default();
     #[cfg(feature = "llama")]
-    if let Err(e) = engine::llama::parse_kv_quant(&cli.kv_quant) {
-        eprintln!("❌ --kv-quant: {e}");
+    let llama_cfg = engine::llama::LlamaConfig::from_args(&eng).unwrap_or_else(|e| {
+        eprintln!("❌ {e:#}");
         std::process::exit(2);
-    }
-    #[cfg(feature = "llama")]
-    if let Err(e) = engine::llama::parse_mtp(&cli.mtp) {
-        eprintln!("❌ --mtp: {e}");
-        std::process::exit(2);
-    }
-    std::env::set_var("SHIMMY_MTP", &cli.mtp);
-    if cli.kv_quant.eq_ignore_ascii_case("auto") {
+    });
+    // Airframe and the registry read these from the environment.
+    if eng.kv_quant.eq_ignore_ascii_case("auto") {
         std::env::remove_var("SHIMMY_KV_QUANT");
     } else {
-        std::env::set_var("SHIMMY_KV_QUANT", &cli.kv_quant);
+        std::env::set_var("SHIMMY_KV_QUANT", &eng.kv_quant);
     }
-    if let Some(chunk) = cli.prefill_chunk {
+    if let Some(chunk) = eng.prefill_chunk {
         std::env::set_var("SHIMMY_PREFILL_CHUNK", chunk.to_string());
     }
-    if let Some(ctx) = cli.ctx {
+    if let Some(ctx) = eng.ctx {
         std::env::set_var("SHIMMY_MAX_CTX", ctx.to_string());
     }
 
@@ -261,12 +250,12 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Choose the execution engine once at startup.
-    let engine_kind = selected_engine(&cli.engine, cli.legacy);
+    let engine_kind = selected_engine(&eng.engine, eng.legacy);
     let engine: Box<dyn engine::InferenceEngine> = build_engine(
         engine_kind,
-        cli.gpu_backend.as_deref(),
-        cli.cpu_moe,
-        cli.n_cpu_moe,
+        eng.gpu_backend.as_deref(),
+        #[cfg(feature = "llama")]
+        llama_cfg,
     );
 
     // Handle model-path registration for serve command
@@ -335,20 +324,20 @@ async fn main() -> anyhow::Result<()> {
             let use_airframe = engine_kind == EngineKind::Airframe;
             print_startup_diagnostics(
                 env!("CARGO_PKG_VERSION"),
-                cli.gpu_backend.as_deref(),
-                cli.cpu_moe,
-                cli.n_cpu_moe,
+                eng.gpu_backend.as_deref(),
+                eng.llama.cpu_moe,
+                eng.llama.n_cpu_moe,
                 state.registry.list().len(),
                 use_airframe,
-                &cli.kv_quant,
+                &eng.kv_quant,
             );
             #[cfg(feature = "llama")]
             if engine_kind == EngineKind::Llama {
                 println!(
                     "🦙 Backend: llama.cpp ({}), KV cache: {}, MTP: {}",
                     engine::llama::compiled_backend(),
-                    cli.kv_quant,
-                    cli.mtp
+                    eng.kv_quant,
+                    eng.llama.mtp.as_deref().unwrap_or("auto")
                 );
             }
             // With a scheme, terminals and VS Code turn the address into a link. A
@@ -511,7 +500,7 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
-        cli::Command::Probe { name } => {
+        cli::Command::Probe { name, .. } => {
             let Some(spec) = state.registry.to_spec(&name) else {
                 anyhow::bail!("no model {name}");
             };
@@ -523,7 +512,9 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
-        cli::Command::Bench { name, max_tokens } => {
+        cli::Command::Bench {
+            name, max_tokens, ..
+        } => {
             let Some(spec) = state.registry.to_spec(&name) else {
                 anyhow::bail!("no model {name}");
             };
@@ -554,6 +545,7 @@ async fn main() -> anyhow::Result<()> {
             trace_path,
             session_id,
             raw,
+            ..
         } => {
             let Some(spec) = state.registry.to_spec(&name) else {
                 anyhow::bail!("no model {name}");
@@ -592,6 +584,24 @@ async fn main() -> anyhow::Result<()> {
                 println!(
                     "   GPU backends are chosen at build time: --features llama-cuda | llama-vulkan | llama-metal"
                 );
+                match engine::llama::devices() {
+                    Ok(devices) => {
+                        println!("   Devices (index for --devices / --main-gpu):");
+                        const GIB: f64 = (1u64 << 30) as f64;
+                        for d in devices {
+                            println!(
+                                "   [{}] {} ({}): {} - {:.1} of {:.1} GiB free",
+                                d.index,
+                                d.name,
+                                d.backend,
+                                d.description.trim(),
+                                d.memory_free as f64 / GIB,
+                                d.memory_total as f64 / GIB
+                            );
+                        }
+                    }
+                    Err(e) => println!("   Devices: unavailable ({e})"),
+                }
             }
 
             // Airframe engine (default in v2.0): adapter selected at runtime via wgpu

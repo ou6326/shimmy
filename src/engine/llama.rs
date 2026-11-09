@@ -4,13 +4,16 @@
 //! `llama-opencl`); without one of those the engine runs on the CPU.
 
 use super::{GenOptions, GenerationOutput, InferenceEngine, LoadedModel, ModelSpec, TokenUsage};
+use crate::cli::{EngineArgs, FlashAttn, LlamaArgs, RopeScaling, SplitMode};
 use anyhow::{anyhow, Context as _, Result};
 use async_trait::async_trait;
-use llama_cpp_2::context::params::{KvCacheType, LlamaContextParams, LlamaContextType};
+use llama_cpp_2::context::params::{
+    KvCacheType, LlamaContextParams, LlamaContextType, RopeScalingType,
+};
 use llama_cpp_2::context::LlamaContext;
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
-use llama_cpp_2::model::params::LlamaModelParams;
+use llama_cpp_2::model::params::{LlamaModelParams, LlamaSplitMode};
 use llama_cpp_2::model::{LlamaLoraAdapter, LlamaModel};
 use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::speculative::{MtpSpeculative, MtpSpeculativeParams};
@@ -25,8 +28,10 @@ use tracing::info;
 mod session;
 use session::{Ctx, Session};
 
-/// Maximum prompt tokens submitted per `llama_decode` call.
-const MAX_BATCH: usize = 2048;
+/// Default logical batch (prompt tokens per `llama_decode` call).
+const MAX_BATCH: u32 = 2048;
+/// Smallest batch that still fits an MTP verify batch (id_last + 16 drafts).
+const MIN_BATCH: u32 = 32;
 /// Repetition-penalty window, as in llama.cpp's default sampler settings.
 const PENALTY_LAST_N: i32 = 64;
 /// `LLAMA_DEFAULT_SEED`: llama.cpp picks a random seed.
@@ -63,6 +68,12 @@ pub fn compiled_backend() -> &'static str {
     } else {
         "CPU"
     }
+}
+
+/// Devices llama.cpp can use; `index` is what `--devices` takes.
+pub fn devices() -> Result<Vec<llama_cpp_2::LlamaBackendDevice>> {
+    backend()?;
+    Ok(llama_cpp_2::list_llama_ggml_backend_devices())
 }
 
 fn default_thread_count() -> i32 {
@@ -153,26 +164,62 @@ pub fn parse_mtp(value: &str) -> Result<Option<i32>> {
     }
 }
 
-fn mtp_from_env() -> Option<MtpConfig> {
-    let value = std::env::var("SHIMMY_MTP").unwrap_or_default();
-    let n_max = parse_mtp(&value).unwrap_or_else(|e| {
-        tracing::warn!("{e}; MTP disabled");
-        None
-    })?;
-    let p_min = std::env::var("SHIMMY_MTP_P_MIN")
-        .ok()
-        .and_then(|v| v.parse::<f32>().ok())
-        .filter(|p| (0.0..=1.0).contains(p))
-        .unwrap_or(0.0);
-    Some(MtpConfig { n_max, p_min })
+/// llama.cpp engine settings, resolved once from the command line.
+#[derive(Debug, Clone)]
+pub struct LlamaConfig {
+    n_gpu_layers: u32,
+    moe: MoeOffload,
+    kv: KvTypes,
+    mtp: Option<MtpConfig>,
+    args: LlamaArgs,
 }
 
-fn kv_types_from_env() -> KvTypes {
-    let value = std::env::var("SHIMMY_KV_QUANT").unwrap_or_default();
-    parse_kv_quant(&value).unwrap_or_else(|e| {
-        tracing::warn!("{e}; using the default F16 KV cache");
-        None
-    })
+impl LlamaConfig {
+    /// Validate and resolve `--kv-quant`, `--mtp` and the llama.cpp options.
+    pub fn from_args(engine: &EngineArgs) -> Result<Self> {
+        let a = &engine.llama;
+        let kv = parse_kv_quant(&engine.kv_quant).context("--kv-quant")?;
+        let mtp = match parse_mtp(a.mtp.as_deref().unwrap_or("auto")).context("--mtp")? {
+            Some(n_max) => {
+                let p_min = a.mtp_p_min.unwrap_or(0.0);
+                if !(0.0..=1.0).contains(&p_min) {
+                    return Err(anyhow!("--mtp-p-min must be between 0 and 1, got {p_min}"));
+                }
+                Some(MtpConfig { n_max, p_min })
+            }
+            None => None,
+        };
+        let force_cpu = engine
+            .gpu_backend
+            .as_deref()
+            .is_some_and(|b| b.eq_ignore_ascii_case("cpu"));
+        let n_gpu_layers = if force_cpu || compiled_backend() == "CPU" {
+            0
+        } else {
+            a.n_gpu_layers.unwrap_or(999)
+        };
+        let moe = match (a.cpu_moe, a.n_cpu_moe) {
+            (true, _) => MoeOffload::All,
+            (false, Some(n)) if n > 0 => MoeOffload::FirstLayers(n),
+            _ => MoeOffload::None,
+        };
+        if let Some(bad) = a.cpu_tensor.iter().find(|p| p.contains('\0')) {
+            return Err(anyhow!("--cpu-tensor pattern contains a NUL byte: {bad:?}"));
+        }
+        Ok(Self {
+            n_gpu_layers,
+            moe,
+            kv,
+            mtp,
+            args: a.clone(),
+        })
+    }
+}
+
+impl Default for LlamaConfig {
+    fn default() -> Self {
+        Self::from_args(&EngineArgs::default()).expect("default engine options are valid")
+    }
 }
 
 /// How many models stay loaded at once (`SHIMMY_MAX_LOADED_MODELS`, default 1).
@@ -187,10 +234,7 @@ fn max_loaded_models() -> usize {
 }
 
 pub struct LlamaEngine {
-    n_gpu_layers: u32,
-    moe: MoeOffload,
-    kv: KvTypes,
-    mtp: Option<MtpConfig>,
+    cfg: Arc<LlamaConfig>,
     max_models: usize,
     /// Most recently used last.
     models: Mutex<Vec<(ModelKey, Arc<LoadedLlama>)>>,
@@ -199,25 +243,9 @@ pub struct LlamaEngine {
 }
 
 impl LlamaEngine {
-    /// `gpu_backend = Some("cpu")` forces CPU inference; anything else offloads every
-    /// layer to the compiled GPU backend (if any).
-    pub fn new(gpu_backend: Option<&str>, cpu_moe: bool, n_cpu_moe: Option<usize>) -> Self {
-        let force_cpu = gpu_backend.is_some_and(|b| b.eq_ignore_ascii_case("cpu"));
-        let n_gpu_layers = if force_cpu || compiled_backend() == "CPU" {
-            0
-        } else {
-            999
-        };
-        let moe = match (cpu_moe, n_cpu_moe) {
-            (true, _) => MoeOffload::All,
-            (false, Some(n)) if n > 0 => MoeOffload::FirstLayers(n),
-            _ => MoeOffload::None,
-        };
+    pub fn new(cfg: LlamaConfig) -> Self {
         Self {
-            n_gpu_layers,
-            moe,
-            kv: kv_types_from_env(),
-            mtp: mtp_from_env(),
+            cfg: Arc::new(cfg),
             max_models: max_loaded_models(),
             models: Mutex::new(Vec::new()),
             load_lock: tokio::sync::Mutex::new(()),
@@ -266,12 +294,10 @@ impl InferenceEngine for LlamaEngine {
         }
 
         let spec_owned = spec.clone();
-        let (n_gpu_layers, moe, kv, mtp) = (self.n_gpu_layers, self.moe, self.kv, self.mtp);
-        let loaded = tokio::task::spawn_blocking(move || {
-            LoadedLlama::load(spec_owned, n_gpu_layers, moe, kv, mtp)
-        })
-        .await
-        .map_err(|e| anyhow!("llama.cpp load task panicked: {e}"))??;
+        let cfg = self.cfg.clone();
+        let loaded = tokio::task::spawn_blocking(move || LoadedLlama::load(spec_owned, cfg))
+            .await
+            .map_err(|e| anyhow!("llama.cpp load task panicked: {e}"))??;
         let loaded = Arc::new(loaded);
 
         self.models
@@ -303,7 +329,7 @@ struct LoadedLlama {
     generation: Mutex<GenState>,
     spec: ModelSpec,
     model: LlamaModel,
-    kv: KvTypes,
+    cfg: Arc<LlamaConfig>,
     /// Set when the model bundles MTP layers and MTP is enabled.
     mtp: Option<MtpConfig>,
     /// Flipped after MTP fails once, so later requests go straight to plain decoding.
@@ -311,47 +337,69 @@ struct LoadedLlama {
 }
 
 impl LoadedLlama {
-    fn load(
-        spec: ModelSpec,
-        n_gpu_layers: u32,
-        moe: MoeOffload,
-        kv: KvTypes,
-        mtp: Option<MtpConfig>,
-    ) -> Result<Self> {
+    fn load(spec: ModelSpec, cfg: Arc<LlamaConfig>) -> Result<Self> {
         let be = backend()?;
+        let a = &cfg.args;
 
         // Override patterns are referenced by pointer until the model is loaded.
-        let patterns: Vec<CString> = match moe {
+        let mut patterns: Vec<CString> = match cfg.moe {
+            MoeOffload::All => vec![CString::new(r"\.ffn_(up|down|gate)_(ch|)exps")?],
             MoeOffload::FirstLayers(n) => (0..n)
                 .map(|i| CString::new(format!(r"blk\.{i}\.ffn_(up|down|gate)_(ch|)exps")))
                 .collect::<std::result::Result<_, _>>()?,
-            _ => Vec::new(),
+            MoeOffload::None => Vec::new(),
         };
+        for p in &a.cpu_tensor {
+            patterns.push(CString::new(p.as_str())?);
+        }
         // MTP needs the NextN tensors, which llama.cpp skips unless asked; a LoRA
         // would make the bundled draft head disagree with the adapted target.
         let nextn = crate::gguf_meta::nextn_predict_layers(&spec.base_path);
-        let mtp = mtp.filter(|_| nextn > 0 && spec.lora_path.is_none());
-        let mut params = std::pin::pin!(LlamaModelParams::default()
-            .with_n_gpu_layers(n_gpu_layers)
-            .with_load_mtp(mtp.is_some()));
-        match moe {
-            MoeOffload::All => {
-                info!("MoE: offloading all expert tensors to CPU");
-                params.as_mut().add_cpu_moe_override();
-            }
+        let mtp = cfg.mtp.filter(|_| nextn > 0 && spec.lora_path.is_none());
+
+        let mut params = LlamaModelParams::default()
+            .with_n_gpu_layers(cfg.n_gpu_layers)
+            .with_use_mmap(!a.no_mmap)
+            .with_use_mlock(a.mlock)
+            .with_load_mtp(mtp.is_some());
+        if let Some(gpu) = a.main_gpu {
+            params = params.with_main_gpu(gpu);
+        }
+        if let Some(mode) = a.split_mode {
+            params = params.with_split_mode(match mode {
+                SplitMode::None => LlamaSplitMode::None,
+                SplitMode::Layer => LlamaSplitMode::Layer,
+                SplitMode::Row => LlamaSplitMode::Row,
+                SplitMode::Tensor => LlamaSplitMode::Tensor,
+            });
+        }
+        if !a.devices.is_empty() {
+            params = params
+                .with_devices(&a.devices)
+                .map_err(|e| anyhow!("--devices: {e}"))?;
+        }
+        if !a.tensor_split.is_empty() {
+            params = params
+                .with_tensor_split(&a.tensor_split)
+                .map_err(|e| anyhow!("--tensor-split: {e}"))?;
+        }
+        let mut params = std::pin::pin!(params);
+        match cfg.moe {
+            MoeOffload::All => info!("MoE: keeping all expert tensors on the CPU"),
             MoeOffload::FirstLayers(n) => {
-                info!("MoE: offloading expert tensors of the first {n} layers to CPU");
-                for p in &patterns {
-                    params.as_mut().add_cpu_buft_override(p);
-                }
+                info!("MoE: keeping expert tensors of the first {n} layers on the CPU")
             }
             MoeOffload::None => {}
+        }
+        for p in &patterns {
+            params.as_mut().add_cpu_buft_override(p);
         }
 
         info!(
             model = %spec.base_path.display(),
-            n_gpu_layers,
+            n_gpu_layers = cfg.n_gpu_layers,
             backend = compiled_backend(),
+            mmap = !a.no_mmap,
             mtp_layers = nextn,
             mtp = mtp.is_some(),
             "Loading model with llama.cpp"
@@ -383,7 +431,7 @@ impl LoadedLlama {
             }),
             spec,
             model,
-            kv,
+            cfg,
             mtp,
             mtp_failed: AtomicBool::new(false),
         })
@@ -462,20 +510,69 @@ impl LoadedLlama {
             .max(512)
     }
 
-    fn context_params(&self) -> LlamaContextParams {
+    /// Logical batch: `--batch-size`, else min(ctx, 2048).
+    fn n_batch(&self) -> u32 {
         let n_ctx = self.n_ctx();
-        let n_batch = n_ctx.min(MAX_BATCH as u32);
-        let threads = self.spec.n_threads.unwrap_or_else(default_thread_count);
-        let p = LlamaContextParams::default()
-            .with_n_ctx(NonZeroU32::new(n_ctx))
+        self.cfg
+            .args
+            .batch_size
+            .unwrap_or(MAX_BATCH)
+            .clamp(MIN_BATCH, n_ctx)
+    }
+
+    fn context_params(&self) -> LlamaContextParams {
+        let a = &self.cfg.args;
+        let n_batch = self.n_batch();
+        let n_ubatch = a.ubatch_size.unwrap_or(512).clamp(1, n_batch);
+        let threads = a
+            .threads
+            .or(self.spec.n_threads)
+            .unwrap_or_else(default_thread_count);
+        let mut p = LlamaContextParams::default()
+            .with_n_ctx(NonZeroU32::new(self.n_ctx()))
             .with_n_batch(n_batch)
-            .with_n_ubatch(n_batch.min(512))
+            .with_n_ubatch(n_ubatch)
             .with_n_threads(threads)
-            .with_n_threads_batch(threads);
-        match self.kv {
-            Some((k, v)) => p.with_type_k(k).with_type_v(v),
-            None => p,
+            .with_n_threads_batch(a.threads_batch.unwrap_or(threads))
+            .with_flash_attention_policy(match a.flash_attn {
+                FlashAttn::Auto => -1,
+                FlashAttn::Off => 0,
+                FlashAttn::On => 1,
+            })
+            .with_offload_kqv(!a.no_kv_offload)
+            .with_op_offload(!a.no_op_offload);
+        if let Some((k, v)) = self.cfg.kv {
+            p = p.with_type_k(k).with_type_v(v);
         }
+        if let Some(r) = a.rope_scaling {
+            p = p.with_rope_scaling_type(match r {
+                RopeScaling::None => RopeScalingType::None,
+                RopeScaling::Linear => RopeScalingType::Linear,
+                RopeScaling::Yarn => RopeScalingType::Yarn,
+            });
+        }
+        if let Some(v) = a.rope_freq_base {
+            p = p.with_rope_freq_base(v);
+        }
+        if let Some(v) = a.rope_freq_scale {
+            p = p.with_rope_freq_scale(v);
+        }
+        if let Some(v) = a.yarn_ext_factor {
+            p = p.with_yarn_ext_factor(v);
+        }
+        if let Some(v) = a.yarn_attn_factor {
+            p = p.with_yarn_attn_factor(v);
+        }
+        if let Some(v) = a.yarn_beta_fast {
+            p = p.with_yarn_beta_fast(v);
+        }
+        if let Some(v) = a.yarn_beta_slow {
+            p = p.with_yarn_beta_slow(v);
+        }
+        if let Some(v) = a.yarn_orig_ctx {
+            p = p.with_yarn_orig_ctx(v);
+        }
+        p
     }
 
     /// Create the model's resident context (MTP target + draft when available).
@@ -508,7 +605,7 @@ impl LoadedLlama {
         let mut ctx = self
             .model
             .new_context(be, self.context_params())
-            .with_context(|| match self.kv {
+            .with_context(|| match self.cfg.kv {
                 Some((k, v)) => {
                     format!("failed to create llama.cpp context (KV cache {k:?}/{v:?})")
                 }
@@ -577,7 +674,7 @@ impl LoadedLlama {
         let n_ctx = self.n_ctx() as usize;
         let t_prefill = std::time::Instant::now();
         let reused = session.reuse(tokens);
-        session.prefill(tokens, reused, n_ctx.min(MAX_BATCH))?;
+        session.prefill(tokens, reused, self.n_batch() as usize)?;
         info!(
             prompt = tokens.len(),
             reused,
@@ -1029,11 +1126,42 @@ mod tests {
 
     #[test]
     fn engine_options_map_to_offload_modes() {
-        let e = LlamaEngine::new(Some("cpu"), false, Some(4));
-        assert_eq!(e.n_gpu_layers, 0);
-        assert_eq!(e.moe, MoeOffload::FirstLayers(4));
-        assert_eq!(LlamaEngine::new(None, true, None).moe, MoeOffload::All);
-        assert_eq!(LlamaEngine::new(None, false, Some(0)).moe, MoeOffload::None);
+        let mut args = EngineArgs {
+            gpu_backend: Some("cpu".into()),
+            ..EngineArgs::default()
+        };
+        args.llama.n_cpu_moe = Some(4);
+        args.llama.n_gpu_layers = Some(20);
+        let cfg = LlamaConfig::from_args(&args).unwrap();
+        assert_eq!(
+            cfg.n_gpu_layers, 0,
+            "--gpu-backend cpu wins over --n-gpu-layers"
+        );
+        assert_eq!(cfg.moe, MoeOffload::FirstLayers(4));
+
+        let mut args = EngineArgs::default();
+        args.llama.cpu_moe = true;
+        assert_eq!(LlamaConfig::from_args(&args).unwrap().moe, MoeOffload::All);
+        args.llama.cpu_moe = false;
+        args.llama.n_cpu_moe = Some(0);
+        assert_eq!(LlamaConfig::from_args(&args).unwrap().moe, MoeOffload::None);
+    }
+
+    #[test]
+    fn invalid_engine_options_are_rejected() {
+        let mut args = EngineArgs {
+            kv_quant: "q3".into(),
+            ..EngineArgs::default()
+        };
+        assert!(LlamaConfig::from_args(&args).is_err());
+        args.kv_quant = "auto".into();
+        args.llama.mtp = Some("99".into());
+        assert!(LlamaConfig::from_args(&args).is_err());
+        args.llama.mtp = None;
+        args.llama.mtp_p_min = Some(1.5);
+        assert!(LlamaConfig::from_args(&args).is_err());
+        args.llama.mtp = Some("off".into());
+        assert!(LlamaConfig::from_args(&args).unwrap().mtp.is_none());
     }
 
     #[test]

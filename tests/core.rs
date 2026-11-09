@@ -40,26 +40,29 @@ fn test_cli_subcommands_parse() {
 
 #[test]
 fn test_cli_global_flags() {
-    let cli = Cli::try_parse_from([
-        "shimmy",
-        "--model-dirs",
-        "/a;/b",
-        "--gpu-backend",
-        "vulkan",
-        "list",
-    ])
-    .unwrap();
-    assert_eq!(cli.model_dirs.as_deref(), Some("/a;/b"));
+    let cli = Cli::try_parse_from(["shimmy", "--model-dirs", "/a;/b", "list"]).unwrap();
+    assert_eq!(cli.global.model_dirs.as_deref(), Some("/a;/b"));
+
+    // Engine options belong to the commands that load a model.
+    let cli = Cli::try_parse_from(["shimmy", "serve", "--gpu-backend", "vulkan"]).unwrap();
+    assert_eq!(
+        cli.cmd.engine_args().unwrap().gpu_backend.as_deref(),
+        Some("vulkan")
+    );
+    assert!(Cli::try_parse_from(["shimmy", "--gpu-backend", "vulkan", "list"]).is_err());
 }
 
 #[test]
 fn test_cli_model_dirs_option() {
     let cli =
         Cli::try_parse_from(["shimmy", "--model-dirs", "test/path1;test/path2", "serve"]).unwrap();
-    assert_eq!(cli.model_dirs, Some("test/path1;test/path2".to_string()));
+    assert_eq!(
+        cli.global.model_dirs,
+        Some("test/path1;test/path2".to_string())
+    );
 
     let cli = Cli::try_parse_from(["shimmy", "list"]).unwrap();
-    assert!(cli.model_dirs.is_none());
+    assert!(cli.global.model_dirs.is_none());
 }
 
 #[test]
@@ -102,7 +105,7 @@ fn test_cli_serve_args() {
 fn test_cli_probe_command() {
     let cli = Cli::try_parse_from(["shimmy", "probe", "test-model"]).unwrap();
     match cli.cmd {
-        Command::Probe { name } => assert_eq!(name, "test-model"),
+        Command::Probe { name, .. } => assert_eq!(name, "test-model"),
         _ => panic!("expected Probe command"),
     }
 }
