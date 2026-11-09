@@ -119,6 +119,7 @@ impl Default for ModelAutoDiscovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn test_discovered_model_creation() {
@@ -139,6 +140,22 @@ mod tests {
     fn test_model_auto_discovery_new() {
         let discovery = ModelAutoDiscovery::new();
         assert!(!discovery.search_paths.is_empty());
+    }
+
+    #[test]
+    fn only_gguf_files_are_models() {
+        let discovery = ModelAutoDiscovery::new();
+        assert!(discovery.is_model_file(Path::new("D:/m/qwen3-4b-q4_k_m.gguf")));
+        assert!(discovery.is_model_file(Path::new("D:/m/MODEL.GGUF")));
+        for other in [
+            "D:/m/model.safetensors",
+            "D:/m/llama-model.bin",
+            "D:/m/pytorch_model.bin",
+            "D:/m/model.ggml",
+            "D:/m/README.md",
+        ] {
+            assert!(!discovery.is_model_file(Path::new(other)), "{other}");
+        }
     }
 
     #[test]

@@ -118,7 +118,8 @@ impl ModelAutoDiscovery {
     }
 
     /// Group sharded model files together (Issue #147)
-    /// Detects patterns like model-00001-of-00004.safetensors and groups them as single models
+    /// Detects split GGUFs (model-00001-of-00004.gguf) and lists each as one model;
+    /// llama.cpp loads the remaining parts from the first one
     pub(super) fn group_sharded_models(
         &self,
         _dir: &Path,
@@ -194,44 +195,8 @@ impl ModelAutoDiscovery {
     pub(super) fn is_model_file(&self, path: &Path) -> bool {
         if let Some(extension) = path.extension() {
             let ext = extension.to_string_lossy().to_lowercase();
-            // Accept GGUF files (primary format)
-            if ext == "gguf" {
-                return true;
-            }
-            // Accept SafeTensors files (native Rust support - no Python needed!)
-            if ext == "safetensors" {
-                let path_str = path.to_string_lossy().to_lowercase();
-                // Only include obvious model files, skip tokenizer/config files
-                return !path_str.contains("tokenizer") && !path_str.contains("config");
-            }
-            // Be very selective with .bin files - only include obvious model files
-            if ext == "bin" {
-                let path_str = path.to_string_lossy().to_lowercase();
-                // Skip build artifacts, cache files, and non-LLM models
-                if path_str.contains("target\\")
-                    || path_str.contains("target/")
-                    || path_str.contains("cmake")
-                    || path_str.contains("incremental")
-                    || path_str.contains("work-products")
-                    || path_str.contains("dep-graph")
-                    || path_str.contains("query-cache")
-                    || path_str.contains("ompver")
-                    || path_str.contains("whisper")
-                    || path_str.contains("wav2vec")
-                    || path_str.contains("pytorch_model")
-                {
-                    return false;
-                }
-                // Only include .bin files that are clearly LLM models
-                return (path_str.contains("model")
-                    || path_str.contains("llama")
-                    || path_str.contains("phi")
-                    || path_str.contains("mistral")
-                    || path_str.contains("qwen")
-                    || path_str.contains("gemma"))
-                    && !path_str.contains("config")
-                    && !path_str.contains("tokenizer");
-            }
+            // llama.cpp loads GGUF only (Ollama blobs are found separately)
+            return ext == "gguf";
         }
         false
     }
@@ -239,7 +204,7 @@ impl ModelAutoDiscovery {
     pub(super) fn is_lora_file(&self, path: &Path) -> bool {
         if let Some(extension) = path.extension() {
             let ext = extension.to_string_lossy().to_lowercase();
-            if ext == "gguf" || ext == "ggml" {
+            if ext == "gguf" {
                 let filename = path
                     .file_name()
                     .and_then(|n| n.to_str())
