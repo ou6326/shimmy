@@ -1,8 +1,8 @@
 use clap::Parser;
 use serde_json::json;
 use shimmy::api::ChatMessage;
+use shimmy::auto_discovery::ModelAutoDiscovery;
 use shimmy::cli::{Cli, Command};
-use shimmy::discovery::discover_models_from_directory;
 use shimmy::engine::ModelSpec;
 use shimmy::model_registry::{ModelEntry, Registry};
 use shimmy::openai_compat::{
@@ -166,9 +166,10 @@ fn test_registry_error_handling() {
     assert!(registry.get("nonexistent").is_none());
     assert!(registry.list().is_empty());
 
+    // A missing directory is an error or an empty list, never a panic.
     let invalid = PathBuf::from("/nonexistent/directory");
-    let result = discover_models_from_directory(&invalid);
-    assert!(result.is_ok() || result.is_err());
+    let result = ModelAutoDiscovery::discover_in(&invalid);
+    assert!(result.map_or(true, |models| models.is_empty()));
 }
 
 #[test]
@@ -200,11 +201,10 @@ fn test_discover_models_in_directory() {
     std::fs::write(path.join("test2.safetensors"), b"dummy").unwrap();
     std::fs::write(path.join("readme.txt"), b"not a model").unwrap();
 
-    let models = discover_models_from_directory(path).unwrap();
-    assert_eq!(models.len(), 2);
+    // llama.cpp serves GGUF only.
+    let models = ModelAutoDiscovery::discover_in(path).unwrap();
     let names: Vec<&str> = models.iter().map(|m| m.name.as_str()).collect();
-    assert!(names.contains(&"test1"));
-    assert!(names.contains(&"test2"));
+    assert_eq!(names, ["test1"]);
 }
 
 #[test]
@@ -215,8 +215,8 @@ fn test_custom_model_directory_env_vars() {
         std::env::var("SHIMMY_MODELS_DIR").ok(),
         Some("/custom/shimmy/models".to_string())
     );
-    let result = discover_models_from_directory(&path);
-    assert!(result.is_ok() || result.is_err());
+    let result = ModelAutoDiscovery::discover_in(&path);
+    assert!(result.map_or(true, |models| models.is_empty()));
     std::env::remove_var("SHIMMY_MODELS_DIR");
 }
 

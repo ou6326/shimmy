@@ -18,8 +18,13 @@ impl ModelAutoDiscovery {
             return Ok(Vec::new());
         }
 
-        // Skip system directories that cause problems on macOS and other systems
-        if let Some(dir_name) = dir.file_name().and_then(|n| n.to_str()) {
+        // Skip system directories that cause problems on macOS and other systems.
+        // A search path itself is always scanned, whatever its name.
+        if let Some(dir_name) = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|_| depth > 0)
+        {
             // Skip hidden directories except known model directories
             if dir_name.starts_with('.')
                 && dir_name != ".cache"

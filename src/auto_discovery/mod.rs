@@ -5,7 +5,7 @@ mod scan;
 use crate::invariant_ppt::shimmy_invariants;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiscoveredModel {
@@ -66,6 +66,15 @@ impl ModelAutoDiscovery {
         self.search_paths.push(path);
     }
 
+    /// Models in `dir` (and its subdirectories) only, ignoring the default locations.
+    #[allow(dead_code)] // library API; the server scans the configured locations
+    pub fn discover_in(dir: &Path) -> Result<Vec<DiscoveredModel>> {
+        Self {
+            search_paths: Vec::new(),
+        }
+        .scan_directory(dir)
+    }
+
     pub fn discover_models(&self) -> Result<Vec<DiscoveredModel>> {
         let mut discovered = Vec::new();
 
@@ -119,7 +128,6 @@ impl Default for ModelAutoDiscovery {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     #[test]
     fn test_discovered_model_creation() {
