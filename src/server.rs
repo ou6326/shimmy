@@ -85,7 +85,7 @@ async fn metrics_endpoint(State(state): State<Arc<AppState>>) -> Json<Value> {
             "memory_available_mb": memory_info.avail / 1024
         },
         "features": {
-            "airframe": cfg!(feature = "airframe")
+            "llama": cfg!(feature = "llama")
         },
         "endpoints": [
             "/health",

@@ -204,9 +204,9 @@ Accepted range is 512–131072. Values outside that range are silently ignored.
 
 ## VRAM Sizing Reference
 
-Airframe allocates VRAM at load time: **weights** + **KV cache**. The KV cache
-is F32 (or INT4 with [TurboShimmy](turboshimmy.md)) and scales linearly with
-context length:
+llama.cpp allocates VRAM at load time: **weights** + **KV cache** + compute
+buffers. The KV cache is F16 by default (smaller with `--kv-quant`) and scales
+linearly with context length:
 
 ```
 KV cache = n_layers × n_kv_heads × head_dim × ctx × 2 × bytes_per_elem

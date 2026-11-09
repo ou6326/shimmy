@@ -46,7 +46,7 @@ echo ""
 echo "🧪 Phase 2: Regression Test Suite"
 echo "================================="
 echo "[DEBUG] Starting Phase 2 at $(date)" | tee -a debug-regression.log
-if cargo test --test core --test handlers --test compile_checks --features airframe,huggingface > regression-test-output.log 2>&1; then
+if cargo test --test core --test handlers --test compile_checks --features llama > regression-test-output.log 2>&1; then
     echo "[DEBUG] Phase 2 cargo test completed successfully" | tee -a debug-regression.log
     REGRESSION_TESTS=$(grep -c "test result: ok" regression-test-output.log || echo "0")
     log_result "Regression Tests" "PASS" "All regression tests passed"
@@ -77,7 +77,7 @@ echo ""
 echo "🔍 Phase 4: Core & Handler Test Suite"
 echo "======================================"
 echo "🔄 Testing core module (CLI, registry, templates, serde, SSE, discovery)..."
-if cargo test --test core --features airframe,huggingface > api-test-output.log 2>&1; then
+if cargo test --test core --features llama > api-test-output.log 2>&1; then
     log_result "Core Tests" "PASS" "All core tests passed"
     echo "✅ Core Tests: Passed"
 else
@@ -86,7 +86,7 @@ else
 fi
 
 echo "🔄 Testing handler endpoints (health, models, chat, tags, concurrency)..."
-if cargo test --test handlers --features airframe,huggingface >> api-test-output.log 2>&1; then
+if cargo test --test handlers --features llama >> api-test-output.log 2>&1; then
     log_result "Handler Tests" "PASS" "All handler tests passed"
     echo "✅ Handler Tests: Passed"
 else
@@ -108,7 +108,7 @@ else
 fi
 
 echo "🔄 Testing Issue #13 fix (Qwen model template detection)..."
-if cargo test --test core test_template_auto_detection --features airframe,huggingface >> issue-fix-output.log 2>&1; then
+if cargo test --test core test_template_auto_detection --features llama >> issue-fix-output.log 2>&1; then
     log_result "Issue #13 Fix" "PASS" "Qwen models use correct templates"
     echo "✅ Issue #13 (Qwen VSCode): Fixed"
 else
@@ -117,7 +117,7 @@ else
 fi
 
 echo "🔄 Testing Issue #12 fix (Custom model directories)..."
-if cargo test --test core test_custom_model_directory_env_vars --features airframe,huggingface >> issue-fix-output.log 2>&1; then
+if cargo test --test core test_custom_model_directory_env_vars --features llama >> issue-fix-output.log 2>&1; then
     log_result "Issue #12 Fix" "PASS" "Custom directories detected"
     echo "✅ Issue #12 (Custom dirs): Fixed"
 else
@@ -126,7 +126,7 @@ else
 fi
 
 echo "🔄 Testing Issue #53 fix (SSE streaming format)..."
-if cargo test --test core test_sse_streaming_chunk_format --features airframe,huggingface >> issue-fix-output.log 2>&1; then
+if cargo test --test core test_sse_streaming_chunk_format --features llama >> issue-fix-output.log 2>&1; then
     log_result "Issue #53 Fix" "PASS" "SSE streaming format correct"
     echo "✅ Issue #53 (SSE format): Fixed"
 else
@@ -135,7 +135,7 @@ else
 fi
 
 echo "🔄 Testing Issue #65 fix (Error handling for missing models)..."
-if cargo test --test core test_error_response_json_shape --features airframe,huggingface >> issue-fix-output.log 2>&1; then
+if cargo test --test core test_error_response_json_shape --features llama >> issue-fix-output.log 2>&1; then
     log_result "Issue #65 Fix" "PASS" "Error response format correct"
     echo "✅ Issue #65 (404 error): Fixed"
 else
@@ -144,7 +144,7 @@ else
 fi
 
 echo "🔄 Testing Issue #112 fix (SafeTensors engine)..."
-if cargo test --test core test_safetensors_extension_detection --features airframe,huggingface >> issue-fix-output.log 2>&1; then
+if cargo test --test core test_safetensors_extension_detection --features llama >> issue-fix-output.log 2>&1; then
     log_result "Issue #112 Fix" "PASS" "SafeTensors extension detection working"
     echo "✅ Issue #112 (SafeTensors): Fixed"
 else
@@ -153,7 +153,7 @@ else
 fi
 
 echo "🔄 Testing Issue #113 fix (OpenAI API frontend compatibility)..."
-if cargo test --test core test_model_struct_completeness --features airframe,huggingface >> issue-fix-output.log 2>&1; then
+if cargo test --test core test_model_struct_completeness --features llama >> issue-fix-output.log 2>&1; then
     log_result "Issue #113 Fix" "PASS" "OpenAI API structure complete"
     echo "✅ Issue #113 (Frontend compat): Fixed"
 else
@@ -162,7 +162,7 @@ else
 fi
 
 echo "🔄 Testing Issue #191 fix (Multi-part content arrays)..."
-if cargo test --test core test_multi_part_content_array_deserialization --features airframe,huggingface >> issue-fix-output.log 2>&1; then
+if cargo test --test core test_multi_part_content_array_deserialization --features llama >> issue-fix-output.log 2>&1; then
     log_result "Issue #191 Fix" "PASS" "Multi-part content deserialization working"
     echo "✅ Issue #191 (422 fix): Fixed"
 else
@@ -174,7 +174,7 @@ echo ""
 echo "🔒 Phase 6: Security & Error Handling"
 echo "====================================="
 echo "🔄 Testing error handling robustness..."
-if cargo test --test core test_registry_error_handling --features airframe,huggingface > security-output.log 2>&1; then
+if cargo test --test core test_registry_error_handling --features llama > security-output.log 2>&1; then
     log_result "Error Handling" "PASS" "Error handling robust"
     echo "✅ Error Handling: Robust"
 else

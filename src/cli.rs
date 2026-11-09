@@ -132,17 +132,17 @@ impl Command {
 /// Engine selection plus options shared by the engines.
 #[derive(Args, Debug, Clone)]
 pub struct EngineArgs {
-    /// Inference engine: auto (llama.cpp when compiled in, else Airframe), llama, airframe
+    /// Inference engine: auto (llama.cpp when compiled in), llama
     #[arg(
         long,
         env = "SHIMMY_ENGINE",
         default_value = "auto",
-        value_parser = ["auto", "llama", "airframe"],
+        value_parser = ["auto", "llama"],
         help_heading = "Engine"
     )]
     pub engine: String,
 
-    /// Use the legacy CPU adapter instead of the llama.cpp / Airframe engines
+    /// Use the legacy SafeTensors adapter instead of llama.cpp
     #[arg(long, help_heading = "Engine")]
     pub legacy: bool,
 
@@ -161,10 +161,9 @@ pub struct EngineArgs {
 
     /// KV cache type.
     ///
-    /// llama.cpp: auto (F16), f32, f16, bf16, q8_0, q5_1, q5_0, q4_1, q4_0, iq4_nl, or
-    /// `K,V` such as `q8_0,q4_0`; `int4` means q4_0. A quantized V cache needs Flash
-    /// Attention, which llama.cpp then turns on. Airframe: only `int4` (TurboShimmy)
-    /// changes anything.
+    /// auto (F16), f32, f16, bf16, q8_0, q5_1, q5_0, q4_1, q4_0, iq4_nl, or `K,V` such
+    /// as `q8_0,q4_0`; `int4` means q4_0. A quantized V cache needs Flash Attention,
+    /// which llama.cpp then turns on.
     #[arg(
         long,
         value_name = "TYPE",
@@ -177,14 +176,6 @@ pub struct EngineArgs {
     #[command(flatten)]
     pub llama: LlamaArgs,
 
-    /// Prefill chunk size [default: 64]; use 8 or 16 if long prompts crash the GPU (Windows TDR)
-    #[arg(
-        long,
-        value_name = "N",
-        env = "SHIMMY_PREFILL_CHUNK",
-        help_heading = "Airframe"
-    )]
-    pub prefill_chunk: Option<u32>,
 }
 
 impl Default for EngineArgs {
@@ -196,7 +187,6 @@ impl Default for EngineArgs {
             ctx: None,
             kv_quant: "auto".into(),
             llama: LlamaArgs::default(),
-            prefill_chunk: None,
         }
     }
 }

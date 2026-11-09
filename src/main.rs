@@ -92,35 +92,6 @@ fn validate_runtime_version() {
     }
 }
 
-/// Print startup diagnostics for serve command
-fn print_startup_diagnostics(
-    version: &str,
-    _gpu_backend: Option<&str>,
-    _cpu_moe: bool,
-    _n_cpu_moe: Option<usize>,
-    model_count: usize,
-    airframe_selected: bool,
-    kv_quant: &str,
-) {
-    println!("🎯 Shimmy v{}", version);
-
-    if airframe_selected {
-        if kv_quant == "int4" {
-            println!("⚡ Backend: Airframe (GPU) + TurboShimmy INT4 KV — ~60% less VRAM");
-        } else {
-            println!("🔧 Backend: Airframe (GPU)");
-        }
-    }
-
-    // Model count
-    println!("📦 Models: {} available", model_count);
-    if airframe_selected && kv_quant == "int4" {
-        println!("💡 TurboShimmy active: enable with --kv-quant int4 (already on)");
-    } else if airframe_selected {
-        println!("💡 Tip: add --kv-quant int4 to enable TurboShimmy (INT4 KV, ~60% less VRAM)");
-    }
-}
-
 /// Load a registered model into the engine's cache, exiting if it cannot load.
 async fn preload_model(state: &AppState, name: &str) {
     let Some(spec) = state.registry.to_spec(name) else {
@@ -143,28 +114,16 @@ async fn preload_model(state: &AppState, name: &str) {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EngineKind {
     Llama,
-    Airframe,
     Adapter,
 }
 
-/// Resolve `--engine` (auto | llama | airframe) and `--legacy` against the features
-/// compiled into this binary. `auto` prefers llama.cpp, then Airframe.
-fn selected_engine(requested: &str, legacy: bool) -> EngineKind {
-    if legacy {
-        return EngineKind::Adapter;
-    }
-    let llama = cfg!(feature = "llama");
-    let airframe = cfg!(feature = "airframe");
-    match requested {
-        "llama" if llama => EngineKind::Llama,
-        "airframe" if airframe => EngineKind::Airframe,
-        "llama" | "airframe" => {
-            tracing::warn!("Engine '{requested}' is not compiled into this build; using auto");
-            selected_engine("auto", false)
-        }
-        _ if llama => EngineKind::Llama,
-        _ if airframe => EngineKind::Airframe,
-        _ => EngineKind::Adapter,
+/// Resolve `--engine` (auto | llama) and `--legacy` against the features compiled
+/// into this binary.
+fn selected_engine(_requested: &str, legacy: bool) -> EngineKind {
+    if legacy || !cfg!(feature = "llama") {
+        EngineKind::Adapter
+    } else {
+        EngineKind::Llama
     }
 }
 
@@ -179,8 +138,6 @@ fn build_engine(
     match kind {
         #[cfg(feature = "llama")]
         EngineKind::Llama => Box::new(engine::llama::LlamaEngine::new(llama)),
-        #[cfg(feature = "airframe")]
-        EngineKind::Airframe => Box::new(engine::airframe::AirframeEngine::new()),
         _ => Box::new(engine::adapter::InferenceEngineAdapter::new_with_backend(
             gpu_backend,
         )),
@@ -219,14 +176,11 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("❌ {e:#}");
         std::process::exit(2);
     });
-    // Airframe and the registry read these from the environment.
+    // The registry reads these from the environment.
     if eng.kv_quant.eq_ignore_ascii_case("auto") {
         std::env::remove_var("SHIMMY_KV_QUANT");
     } else {
         std::env::set_var("SHIMMY_KV_QUANT", &eng.kv_quant);
-    }
-    if let Some(chunk) = eng.prefill_chunk {
-        std::env::set_var("SHIMMY_PREFILL_CHUNK", chunk.to_string());
     }
     if let Some(ctx) = eng.ctx {
         std::env::set_var("SHIMMY_MAX_CTX", ctx.to_string());
@@ -292,11 +246,8 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // With at most the --model-path / SHIMMY_BASE_GGUF entry registered, also serve
-    // everything auto-discovery found (Airframe only serves what it was given).
-    if matches!(cli.cmd, cli::Command::Serve { .. })
-        && reg.list().len() <= 1
-        && engine_kind != EngineKind::Airframe
-    {
+    // everything auto-discovery found.
+    if matches!(cli.cmd, cli::Command::Serve { .. }) && reg.list().len() <= 1 {
         reg.auto_register_discovered();
     }
 
@@ -321,16 +272,7 @@ async fn main() -> anyhow::Result<()> {
                 });
 
             // Print startup diagnostics before server starts
-            let use_airframe = engine_kind == EngineKind::Airframe;
-            print_startup_diagnostics(
-                env!("CARGO_PKG_VERSION"),
-                eng.gpu_backend.as_deref(),
-                eng.llama.cpu_moe,
-                eng.llama.n_cpu_moe,
-                state.registry.list().len(),
-                use_airframe,
-                &eng.kv_quant,
-            );
+            println!("🎯 Shimmy v{}", env!("CARGO_PKG_VERSION"));
             #[cfg(feature = "llama")]
             if engine_kind == EngineKind::Llama {
                 println!(
@@ -356,7 +298,7 @@ async fn main() -> anyhow::Result<()> {
             println!("🚀 Starting server on {url}");
 
             // Load the --model-path weights now so the first request doesn't wait.
-            // The llama.cpp engine keeps loaded models resident; Airframe does not.
+            // The llama.cpp engine keeps loaded models resident.
             if let (
                 Some(name),
                 cli::Command::Serve {
@@ -604,28 +546,6 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
 
-            // Airframe engine (default in v2.0): adapter selected at runtime via wgpu
-            #[cfg(feature = "airframe")]
-            {
-                println!("⚡ Airframe Engine: ✅ Enabled (WebGPU via wgpu)");
-                println!("   Adapter is selected automatically at runtime.");
-                println!("   Run `shimmy serve` to see which GPU adapter is chosen.");
-                println!(
-                    "   Supported: NVIDIA, AMD, Intel, Apple Silicon (Metal), integrated GPUs."
-                );
-            }
-
-            #[cfg(not(feature = "airframe"))]
-            {
-                println!("⚡ Airframe Engine: Disabled (this build uses the huggingface engine)");
-                println!(
-                    "   For GPU acceleration, download a release binary from GitHub Releases."
-                );
-            }
-
-            println!();
-            println!("💡 GPU acceleration: download a release binary from GitHub Releases.");
-            println!("   https://github.com/Michael-A-Kuykendall/shimmy/releases/latest");
         }
         cli::Command::Init {
             template,
@@ -1793,102 +1713,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_print_startup_diagnostics_basic() {
-        // Test basic startup diagnostics output (no MoE)
-        // This test verifies the function runs without panic
-        // We can't easily capture println! output in tests, but we verify the logic works
-        print_startup_diagnostics("1.6.0", None, false, None, 3, true, "f32");
-        print_startup_diagnostics("1.6.0", Some("auto"), false, None, 5, true, "int4");
 
-        // Test completed successfully - no panic means diagnostics formatted correctly
-    }
 
-    #[test]
-    fn test_print_startup_diagnostics_with_backends() {
-        // Test diagnostics with different GPU backends
-        print_startup_diagnostics("1.6.0", Some("cpu"), false, None, 2, false, "f32");
-        print_startup_diagnostics("1.6.0", Some("cuda"), false, None, 4, false, "f32");
-        print_startup_diagnostics("1.6.0", Some("vulkan"), false, None, 1, false, "f32");
-        print_startup_diagnostics("1.6.0", Some("opencl"), false, None, 6, false, "f32");
-        print_startup_diagnostics(
-            "1.6.0",
-            Some("custom-backend"),
-            false,
-            None,
-            3,
-            false,
-            "f32",
-        );
 
-        // Test completed successfully
-    }
 
-    #[test]
-    fn test_print_startup_diagnostics_with_moe() {
-        // Test diagnostics with MoE configuration
-        print_startup_diagnostics("1.6.0", Some("cuda"), true, None, 2, false, "f32");
-        print_startup_diagnostics("1.6.0", Some("cuda"), false, Some(16), 2, false, "f32");
-        print_startup_diagnostics("1.6.0", Some("auto"), true, None, 5, false, "f32");
 
-        // Test completed successfully
-    }
 
-    #[test]
-    fn test_print_startup_diagnostics_zero_models() {
-        // Test diagnostics with zero models (edge case)
-        print_startup_diagnostics("1.6.0", None, false, None, 0, true, "f32");
-
-        // Should not panic even with 0 models
-        // (The actual serve command will exit with error, but diagnostics should print)
-    }
-
-    #[test]
-    fn test_print_startup_diagnostics_many_models() {
-        // Test diagnostics with many models (like user's 13+ scenario)
-        print_startup_diagnostics("1.6.0", Some("cuda"), false, None, 13, false, "f32");
-        print_startup_diagnostics("1.6.0", Some("auto"), true, None, 25, false, "f32");
-
-        // Test completed successfully
-    }
-
-    #[test]
-    fn test_serve_diagnostics_integration() {
-        // Test that serve command calls diagnostics in correct order
-        // This is a structural test - verify the function exists and has correct signature
-
-        let version = env!("CARGO_PKG_VERSION");
-        let gpu_backend: Option<&str> = None;
-        let cpu_moe = false;
-        let n_cpu_moe: Option<usize> = None;
-        let model_count = 0;
-
-        // Call diagnostics as serve command would
-        print_startup_diagnostics(
-            version,
-            gpu_backend,
-            cpu_moe,
-            n_cpu_moe,
-            model_count,
-            true,
-            "f32",
-        );
-
-        // Test completed - verifies function signature matches usage
-    }
-
-    #[test]
-    fn test_startup_diagnostics_version_display() {
-        // Test that version is displayed correctly
-        // Uses actual CARGO_PKG_VERSION from build
-        let version = env!("CARGO_PKG_VERSION");
-        assert!(!version.is_empty(), "Version should not be empty");
-        assert_ne!(
-            version, "0.1.0",
-            "Version should not be the broken 0.1.0 from Issue #63"
-        );
-
-        // Call diagnostics with real version
-        print_startup_diagnostics(version, None, false, None, 1, true, "f32");
-    }
 }

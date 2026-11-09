@@ -338,6 +338,5 @@ When reporting a crash, always include:
 ## Further Reading
 
 - [EXTENDED_CONTEXT.md](EXTENDED_CONTEXT.md) — VRAM sizing and YaRN configuration
-- [QUANTIZATION.md](QUANTIZATION.md) — which quant format to use and why
 - [CHAT_TEMPLATES.md](CHAT_TEMPLATES.md) — stop token and template issues per model family
 - [ARCHITECTURE.md](ARCHITECTURE.md) — understanding what Shimmy is doing internally

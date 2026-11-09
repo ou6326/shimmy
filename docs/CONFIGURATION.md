@@ -26,18 +26,11 @@ This guide covers all configuration options for Shimmy.
 
 ### Optional
 
-- **`SHIMMY_ENGINE_BACKEND`**: Inference engine to use. Default: `airframe`.
-  - `airframe` — Airframe GPU engine (pure-Rust WGSL, default in v2.0)
-  - `llama` — llama.cpp legacy path
-  ```bash
-  export SHIMMY_ENGINE_BACKEND=airframe
-  ```
-
 - **`SHIMMY_MAX_CTX`**: Maximum context window in tokens (same as `--ctx`). Default: 8192, capped at the model's trained context by the llama.cpp engine.
-  Set higher values to enable YaRN RoPE scaling for extended context.
+  Going past the trained context needs `--rope-scaling yarn` and related options.
   ```bash
   export SHIMMY_MAX_CTX=4096   # 4K context
-  export SHIMMY_MAX_CTX=16384  # 16K context with YaRN scaling
+  export SHIMMY_MAX_CTX=16384  # 16K context
   ```
 
 - **`SHIMMY_LORA_GGUF`**: Path to LoRA adapter file (llama.cpp legacy path only)
@@ -71,7 +64,6 @@ options. Options are grouped by where they apply:
   `--threads-batch`, `--flash-attn`, `--no-kv-offload`, `--no-op-offload`,
   `--rope-scaling`, `--rope-freq-base`, `--rope-freq-scale`, `--yarn-*`.
 - **llama.cpp: speculative decoding**: `--mtp`, `--mtp-p-min`.
-- **Airframe**: `--prefill-chunk`.
 
 Engine options follow the command: `shimmy serve --kv-quant q8_0`, not
 `shimmy --kv-quant q8_0 serve`. Unset llama.cpp options keep llama.cpp's
@@ -137,30 +129,12 @@ mapped file still shows up in the process working set (the OS can reclaim it);
 
 ### GPU Support
 
-Shimmy v2.0 uses the **Airframe** engine (WebGPU via wgpu) for GPU acceleration. No CUDA toolkit, Vulkan SDK, or ROCm installation is required.
+The GPU backend is chosen when building: `--features llama-cuda`,
+`llama-vulkan`, `llama-metal` or `llama-opencl` (plain `llama` runs on the CPU).
+On Windows, `scripts/build-cuda.bat` builds the CUDA variant.
 
-**Supported GPU Vendors:**
-- **NVIDIA**: D3D12 (Windows) or Vulkan (Linux) backend via wgpu
-- **AMD**: Vulkan backend (Linux/Windows); Metal on macOS via wgpu
-- **Intel**: D3D12 or Vulkan adapter selected by wgpu
-- **Apple Silicon**: Metal backend selected automatically
-
-**Requirements:**
-- Download a release binary from GitHub Releases (Airframe GPU engine included)
-- No additional SDK or driver installation needed for default path
-
-**Configuration:**
-No manual configuration required — wgpu auto-selects the best GPU adapter.
-
-**Verification:**
-Check which GPU adapter was selected:
-```bash
-shimmy gpu-info
-```
-
-**llama.cpp (CUDA, Vulkan, Metal, OpenCL):**
-Builds with a `llama-*` feature use llama.cpp by default (`--engine auto`); the GPU
-backend is chosen at build time. See the llama.cpp option groups above.
+`shimmy gpu-info` shows the compiled backend and the devices llama.cpp sees, with
+the indices `--devices` takes.
 
 ## Security Considerations
 

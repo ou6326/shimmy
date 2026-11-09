@@ -3,7 +3,7 @@ name = "shimmy"
 version = "2.6.5"
 edition = "2021"
 license = "MIT"
-description = "Lightweight Ollama-compatible inference server with native SafeTensors support. No Python dependencies, cross-platform WebGPU acceleration via Airframe."
+description = "Lightweight Ollama/OpenAI/Anthropic-compatible GGUF inference server on llama.cpp"
 homepage = "https://github.com/Michael-A-Kuykendall/shimmy"
 repository = "https://github.com/Michael-A-Kuykendall/shimmy"
 readme = "README.md"
@@ -21,8 +21,7 @@ include = [
 ]
 
 [features]
-default = ["airframe", "llama"]  # llama.cpp is the default engine when compiled in
-airframe = ["dep:airframe"]  # Airframe native GPU engine (select with --engine airframe)
+default = ["llama"]
 # CI-safe build — no GPU hardware required
 fast = []
 coverage = []
@@ -66,8 +65,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "5.0"
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], default-features = false }
 
-# Airframe native GPU inference — public crate on crates.io
-airframe = { version = "0.4.4", optional = true, features = ["isf"] }
 
 # llama.cpp bindings (upstream utilityai/llama-cpp-rs; MoE CPU offload is built in)
 llama-cpp-2 = { version = "0.1.161", optional = true }

@@ -31,7 +31,7 @@ jobs:
       run: cargo test --release --locked --no-default-features --features fast -- --test-threads=1
 
   integration:
-    name: Integration (airframe engine) (${{ matrix.os }})
+    name: Integration (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -48,7 +48,7 @@ jobs:
       run: cargo fmt --all -- --check
     - name: Clippy (including default-feature tests)
       run: cargo clippy --release --locked --all-targets -- -D warnings
-    - name: Test default Airframe integration (no model or GPU needed)
+    - name: Test default build (no model or GPU needed)
       run: cargo test --release --locked -- --test-threads=1
 
   docker-build:

@@ -196,5 +196,4 @@ The maximum tokens for a request is controlled via `max_tokens` in the API:
 ## Further Reading
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — how KV cache buffers are allocated and reset
-- [QUANTIZATION.md](QUANTIZATION.md) — VRAM budget for weights
 - [TROUBLESHOOTING.md](TROUBLESHOOTING.md) — diagnosing OOM errors at extended context

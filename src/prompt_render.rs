@@ -407,7 +407,7 @@ fn render_via_jinja(
 
     // Templates with a real `enable_thinking` switch get it as a variable. Only
     // older Qwen3-style templates without one fall back to the `/nothink` soft
-    // switch (matching airframe shimmy_server_gpu), since that text lands in the
+    // switch , since that text lands in the
     // user message verbatim.
     if matches!(enable_thinking, Some(false)) && !template_has_thinking_switch(template) {
         for m in &mut msgs {

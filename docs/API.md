@@ -130,12 +130,12 @@ The WebSocket upgrade is documented in the OpenAPI contract as `GET
 ```bash
 shimmy serve                              # Start server (auto port allocation)
 shimmy serve --bind 127.0.0.1:8080        # Manual port binding
-shimmy serve --kv-quant int4              # Enable TurboShimmy INT4 KV
+shimmy serve --kv-quant q8_0              # Quantised KV cache
 shimmy list                               # Show available models
 shimmy discover                           # Refresh model discovery
 shimmy generate --name X --prompt "Hi"    # Test generation
 shimmy probe model-name                   # Verify model loads
-shimmy gpu-info                           # Show selected WebGPU adapter
+shimmy gpu-info                           # Show backend and llama.cpp devices
 ```
 
 Global flags: `--verbose/-v`, `--help/-h`, `--version/-V`.
@@ -147,12 +147,10 @@ Global flags: `--verbose/-v`, `--help/-h`, `--version/-V`.
 | `SHIMMY_BASE_GGUF` | *(auto-discover)* | Path to GGUF model loaded as default |
 | `SHIMMY_PORT` | `8080` | Listen port |
 | `SHIMMY_BIND_ADDRESS` | `0.0.0.0:8080` | Full bind address (overrides port) |
-| `SHIMMY_MAX_CTX` | 8192 | Override context window; activates YaRN RoPE scaling when above native |
+| `SHIMMY_MAX_CTX` | 8192 | Context window, as `--ctx` |
 | `SHIMMY_MODEL_PATHS` | *(auto)* | Colon-separated extra model search paths |
-| `SHIMMY_ENGINE_BACKEND` | `airframe` | Inference engine (airframe is the only engine) |
 | `SHIMMY_ROPE_SCALE` | *(auto)* | Override computed YaRN scale factor |
-| `SHIMMY_KV_QUANT` | `f32` | `f32` (default) or `int4` ([TurboShimmy](turboshimmy.md)) |
-| `SHIMMY_PREFILL_CHUNK` | `64` | Tokens per prefill dispatch; set to `8` on Windows to avoid GPU TDR resets |
+| `SHIMMY_KV_QUANT` | `auto` (F16) | KV cache type, as `--kv-quant` |
 | `RUST_BACKTRACE` | *(off)* | Set to `1` for crash backtraces |
 
 See [docs/CONFIGURATION.md](CONFIGURATION.md) for the complete configuration

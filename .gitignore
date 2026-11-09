@@ -151,7 +151,7 @@ gpu-test-results*.json
 # Internal workspace config
 docs/shimmy-workspace.code-workspace
 
-# Legacy llama.cpp headers and binaries (removed; use Airframe GPU)
+# Old vendored llama.cpp headers and binaries (no longer used)
 libs/headers/
 libs/windows-x86_64/llama.lib
 libs/vision/

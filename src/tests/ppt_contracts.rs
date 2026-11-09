@@ -1,8 +1,8 @@
 // PPT Contract Tests for Shimmy
 // These tests ensure that critical invariants are always checked during execution
 
-// PPT tests require actual model loading, which needs a compiled backend
-#[cfg(all(test, feature = "airframe"))]
+// Invariant contract tests (simulated; no model is loaded)
+#[cfg(test)]
 #[serial_test::serial]
 mod contract_tests {
     use crate::invariant_ppt::shimmy_invariants::*;
@@ -66,7 +66,7 @@ mod contract_tests {
         clear_invariant_log();
 
         // Simulate backend selection with invariants
-        assert_backend_selection_valid("model.gguf", "airframe");
+        assert_backend_selection_valid("model.gguf", "llama");
         assert_backend_selection_valid("model.safetensors", "huggingface");
 
         // Contract test: verify backend selection invariants were checked
@@ -104,7 +104,7 @@ mod contract_tests {
         assert_discovery_valid(3);
 
         // 2. Backend selection
-        assert_backend_selection_valid("phi3.gguf", "airframe");
+        assert_backend_selection_valid("phi3.gguf", "llama");
 
         // 3. Model loading
         assert_model_loaded("phi3", true);
@@ -131,7 +131,7 @@ mod contract_tests {
     }
 }
 
-#[cfg(all(test, feature = "airframe"))]
+#[cfg(test)]
 #[serial_test::serial]
 mod property_tests {
     use crate::invariant_ppt::shimmy_invariants::*;
@@ -209,9 +209,9 @@ mod property_tests {
     fn test_backend_routing_property() {
         // Property: File extensions always map to correct backends
         let test_cases = vec![
-            ("model.gguf", "airframe"),
-            ("model.GGUF", "airframe"),
-            ("large-model.gguf", "airframe"),
+            ("model.gguf", "llama"),
+            ("model.GGUF", "llama"),
+            ("large-model.gguf", "llama"),
             ("model.safetensors", "huggingface"),
         ];
 
@@ -268,7 +268,7 @@ mod property_tests {
     }
 }
 
-#[cfg(all(test, feature = "airframe"))]
+#[cfg(test)]
 mod exploration_tests {
     use crate::invariant_ppt::shimmy_invariants::*;
     use crate::invariant_ppt::*;

@@ -79,6 +79,4 @@ formats mix Q4_K / Q5_K / Q6_K blocks across layers.
 
 If Shimmy finds GGUF models in your HuggingFace cache, Ollama directory, LM
 Studio cache (`~/.cache/lm-studio/models`), or local `./models/` folder, it
-registers and serves them automatically. See
-[docs/MODEL_EXPANSION.md](MODEL_EXPANSION.md) for the full onboarding protocol
-and how to add a new architecture or quant type.
+registers and serves them automatically.

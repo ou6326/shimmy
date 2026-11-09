@@ -9,11 +9,9 @@ so existing AI tools (VSCode Copilot, Cursor, Continue.dev, OpenAI SDKs) work
 with zero code changes — locally, privately, and free.
 
 ### What's the difference between Shimmy and llama.cpp / Ollama?
-Shimmy is written in pure Rust with no C++ toolchain dependency. The Airframe
-engine runs WGSL compute shaders compiled at startup — no pre-built binaries,
-no driver version pinning. The result is faster startup (under 100 ms),
-lower memory overhead, and deterministic output. See
-[docs/GPU_PIPELINE.md](GPU_PIPELINE.md) for internals.
+Shimmy runs llama.cpp (through the `llama-cpp-2` Rust bindings) and wraps it in a
+single binary with OpenAI-, Ollama- and Anthropic-compatible APIs, GGUF chat
+template rendering, model discovery and a built-in chat page.
 
 ### Does Shimmy work on my GPU?
 Shimmy uses WebGPU (via the Airframe engine), which runs on Vulkan, D3D12, and
@@ -32,13 +30,12 @@ never required to.
 Shimmy auto-discovers GGUF files from the HuggingFace cache, Ollama directory,
 LM Studio cache (`~/.cache/lm-studio/models`), and any local `./models/`
 folder. You can also point directly at a file with `SHIMMY_BASE_GGUF`. See
-[docs/quickstart.md](quickstart.md) and [docs/MODEL_EXPANSION.md](MODEL_EXPANSION.md).
+[docs/quickstart.md](quickstart.md).
 
 ### Q4_K_M vs Q4_0 — which should I use?
 `Q4_K_M` (K-quant) is consistently better quality than `Q4_0` for the same file
 size. Use `Q4_0` only when you need maximum compatibility or the model isn't
-available in K-quant. See [docs/QUANTIZATION.md](QUANTIZATION.md) for the full
-analysis.
+available in K-quant.
 
 ### Can I run multiple models at once?
 Not currently — Shimmy loads one model per server instance. To serve multiple
@@ -72,11 +69,10 @@ Quality degrades gradually beyond 2× the native context. See
 [docs/EXTENDED_CONTEXT.md](EXTENDED_CONTEXT.md).
 
 ### How much VRAM do I need?
-VRAM = **weights** + **KV cache**. The KV cache is F32 (or INT4 with
-[TurboShimmy](turboshimmy.md)) and scales linearly with context length:
-`n_layers × n_kv_heads × head_dim × ctx × 2 × bytes_per_elem`. See
-[docs/turboshimmy.md](turboshimmy.md) for VRAM tables and
-[docs/EXTENDED_CONTEXT.md](EXTENDED_CONTEXT.md) for the formula.
+VRAM = **weights** + **KV cache** + compute buffers. The KV cache is F16 by
+default (`--kv-quant q8_0` or `q4_0` shrinks it) and scales linearly with context
+length: `n_attention_layers × n_kv_heads × head_dim × ctx × 2 × bytes_per_elem`.
+`shimmy serve --model-path <file> --dry-run` prints an estimate for your settings.
 
 ## Troubleshooting
 

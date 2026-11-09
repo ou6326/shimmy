@@ -202,7 +202,6 @@ pub mod shimmy_invariants {
         );
 
         // Backend selection is validated by the non-empty check above;
-        // airframe's BindlessModel auto-detects architecture from GGUF metadata.
     }
 }
 
