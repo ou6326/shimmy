@@ -121,6 +121,25 @@ fn print_startup_diagnostics(
     }
 }
 
+/// Load a registered model into the engine's cache, exiting if it cannot load.
+async fn preload_model(state: &AppState, name: &str) {
+    let Some(spec) = state.registry.to_spec(name) else {
+        return;
+    };
+    println!("⏳ Loading {name} (pass --lazy-load to defer until the first request)");
+    let started = std::time::Instant::now();
+    match state.engine.load(&spec).await {
+        Ok(_) => println!(
+            "✅ Loaded {name} in {:.1}s",
+            started.elapsed().as_secs_f64()
+        ),
+        Err(e) => {
+            eprintln!("❌ Failed to load {name}: {e:#}");
+            std::process::exit(1);
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EngineKind {
     Llama,
@@ -251,6 +270,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     // Handle model-path registration for serve command
+    let mut direct_model = None;
     if let cli::Command::Serve {
         model_path: Some(ref path),
         ..
@@ -274,11 +294,21 @@ async fn main() -> anyhow::Result<()> {
                 n_threads: None,
             });
 
-            println!("🎯 Direct model loaded: {} -> {}", model_name, path);
+            println!("🎯 Direct model: {} -> {}", model_name, path);
+            direct_model = Some(model_name);
         } else {
             eprintln!("❌ Model file not found: {}", path);
             std::process::exit(1);
         }
+    }
+
+    // With at most the --model-path / SHIMMY_BASE_GGUF entry registered, also serve
+    // everything auto-discovery found (Airframe only serves what it was given).
+    if matches!(cli.cmd, cli::Command::Serve { .. })
+        && reg.list().len() <= 1
+        && engine_kind != EngineKind::Airframe
+    {
+        reg.auto_register_discovered();
     }
 
     let state = AppState::new(engine, reg);
@@ -321,45 +351,35 @@ async fn main() -> anyhow::Result<()> {
                     cli.mtp
                 );
             }
-            println!("🚀 Starting server on {}", addr);
-
-            // Auto-register discovered models if we only have the default
-            let manual_count = state.registry.list().len();
-            if manual_count <= 1 && engine_kind != EngineKind::Airframe {
-                // Only the default phi3-lora entry and not using Airframe
-                // Create new engine with same configuration for auto-discovery state.
-                let enhanced_engine: Box<dyn engine::InferenceEngine> = build_engine(
-                    engine_kind,
-                    cli.gpu_backend.as_deref(),
-                    cli.cpu_moe,
-                    cli.n_cpu_moe,
-                );
-
-                let mut enhanced_state = AppState::new(enhanced_engine, state.registry.clone());
-                enhanced_state.registry.auto_register_discovered();
-                let enhanced_state = Arc::new(enhanced_state);
-
-                let available_models = enhanced_state.registry.list_all_available();
-                if available_models.is_empty() {
-                    eprintln!("❌ No models available. Please:");
-                    eprintln!("   • Set SHIMMY_BASE_GGUF environment variable, or");
-                    eprintln!("   • Place .gguf files in ./models/ directory, or");
-                    eprintln!("   • Place .gguf files in ~/.cache/huggingface/hub/");
-                    std::process::exit(1);
+            // With a scheme, terminals and VS Code turn the address into a link. A
+            // wildcard bind (0.0.0.0 / ::) is not browsable; show loopback instead.
+            let url = {
+                let mut shown = addr;
+                if shown.ip().is_unspecified() {
+                    shown.set_ip(if shown.is_ipv4() {
+                        std::net::Ipv4Addr::LOCALHOST.into()
+                    } else {
+                        std::net::Ipv6Addr::LOCALHOST.into()
+                    });
                 }
+                format!("http://{shown}")
+            };
+            println!("🚀 Starting server on {url}");
 
-                // Show final model count and ready message
-                println!("📦 Models: {} available", available_models.len());
-                println!("✅ Ready to serve requests");
-                println!("   • POST /api/generate (streaming + non-streaming)");
-                println!("   • GET  /health (health check + metrics)");
-                println!("   • GET  /v1/models (OpenAI-compatible)");
-
-                info!(%addr, models=%available_models.len(), "shimmy serving with {} available models", available_models.len());
-                return server::run(addr, enhanced_state).await;
+            // Load the --model-path weights now so the first request doesn't wait.
+            // The llama.cpp engine keeps loaded models resident; Airframe does not.
+            if let (
+                Some(name),
+                cli::Command::Serve {
+                    lazy_load: false, ..
+                },
+            ) = (&direct_model, &cli.cmd)
+            {
+                if engine_kind == EngineKind::Llama {
+                    preload_model(&state, name).await;
+                }
             }
 
-            // Use existing state if manually configured
             let available_models = state.registry.list_all_available();
             if available_models.is_empty() {
                 eprintln!("❌ No models available. Please:");
@@ -372,6 +392,7 @@ async fn main() -> anyhow::Result<()> {
             // Show final model count and ready message
             println!("📦 Models: {} available", available_models.len());
             println!("✅ Ready to serve requests");
+            println!("   • Chat UI: {url}/");
             println!("   • POST /api/generate (streaming + non-streaming)");
             println!("   • GET  /health (health check + metrics)");
             println!("   • GET  /v1/models (OpenAI-compatible)");

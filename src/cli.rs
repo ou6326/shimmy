@@ -94,6 +94,9 @@ pub enum Command {
         /// Direct path to a specific model file (bypasses auto-discovery)
         #[arg(long)]
         model_path: Option<String>,
+        /// Load the --model-path weights on the first request instead of at startup
+        #[arg(long, env = "SHIMMY_LAZY_LOAD")]
+        lazy_load: bool,
     },
     /// List registered and auto-discovered models
     List {
@@ -185,6 +188,7 @@ mod tests {
         let command = Command::Serve {
             bind: "auto".to_string(),
             model_path: None,
+            lazy_load: false,
         };
 
         // Test that we can access the bind field
@@ -201,6 +205,7 @@ mod tests {
         let command = Command::Serve {
             bind: "192.168.1.100:9000".to_string(),
             model_path: None,
+            lazy_load: false,
         };
 
         match command {
