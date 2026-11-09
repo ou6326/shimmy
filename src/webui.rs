@@ -1,7 +1,7 @@
 //! Built-in chat page served at `/` and `/chat`.
 //!
 //! A single self-contained HTML file (no external assets, works offline) that
-//! talks to `/v1/models` and `/v1/chat/completions` on the same origin.
+//! talks to `/api/models` and `/v1/chat/completions` on the same origin.
 
 use axum::{
     http::header,
@@ -38,7 +38,7 @@ mod tests {
     #[test]
     fn page_is_self_contained() {
         assert!(CHAT_HTML.contains("/v1/chat/completions"));
-        assert!(CHAT_HTML.contains("/v1/models"));
+        assert!(CHAT_HTML.contains("/api/models"));
         for external in ["http://", "https://", "src=\"//", "href=\"//"] {
             assert!(!CHAT_HTML.contains(external), "page references {external}");
         }

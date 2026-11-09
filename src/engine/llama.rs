@@ -21,7 +21,7 @@ use llama_cpp_2::token::LlamaToken;
 use std::ffi::CString;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tracing::info;
 
@@ -236,6 +236,8 @@ fn max_loaded_models() -> usize {
 pub struct LlamaEngine {
     cfg: Arc<LlamaConfig>,
     max_models: usize,
+    /// Base path -> last load time (unix ms), persisted to `recent_models.json`.
+    history: Mutex<std::collections::HashMap<PathBuf, u64>>,
     /// Most recently used last.
     models: Mutex<Vec<(ModelKey, Arc<LoadedLlama>)>>,
     /// Serialises loading so two different models are never allocated concurrently.
@@ -247,6 +249,7 @@ impl LlamaEngine {
         Self {
             cfg: Arc::new(cfg),
             max_models: max_loaded_models(),
+            history: Mutex::new(load_history()),
             models: Mutex::new(Vec::new()),
             load_lock: tokio::sync::Mutex::new(()),
         }
@@ -304,7 +307,93 @@ impl InferenceEngine for LlamaEngine {
             .lock()
             .map_err(|_| anyhow!("llama model cache poisoned"))?
             .push((key, loaded.clone()));
+        self.record_load(&spec.base_path, loaded.loaded_at_ms);
         Ok(Box::new(LlamaHandle(loaded)))
+    }
+
+    fn loaded_models(&self) -> Vec<crate::engine::LoadedModelInfo> {
+        let Ok(models) = self.models.lock() else {
+            return Vec::new();
+        };
+        let mut out: Vec<_> = models.iter().map(|(_, m)| m.info()).collect();
+        out.sort_by_key(|m| std::cmp::Reverse(m.last_used_ms.max(m.loaded_at_ms)));
+        out
+    }
+
+    fn recent_models(&self) -> Vec<(PathBuf, u64)> {
+        let Ok(history) = self.history.lock() else {
+            return Vec::new();
+        };
+        let mut out: Vec<_> = history.iter().map(|(p, t)| (p.clone(), *t)).collect();
+        out.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+        out
+    }
+
+    fn unload(&self, path: &std::path::Path) -> bool {
+        let Ok(mut models) = self.models.lock() else {
+            return false;
+        };
+        let before = models.len();
+        models.retain(|((p, _), _)| p != path);
+        let unloaded = models.len() != before;
+        if unloaded {
+            info!(model = %path.display(), "Model unloaded");
+        }
+        unloaded
+    }
+}
+
+/// How many entries `recent_models.json` keeps.
+const HISTORY_LIMIT: usize = 200;
+
+fn history_file() -> Option<PathBuf> {
+    Some(
+        dirs::data_local_dir()?
+            .join("shimmy")
+            .join("recent_models.json"),
+    )
+}
+
+fn load_history() -> std::collections::HashMap<PathBuf, u64> {
+    history_file()
+        .and_then(|f| std::fs::read(f).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+impl LlamaEngine {
+    fn record_load(&self, path: &std::path::Path, at_ms: u64) {
+        let Ok(mut history) = self.history.lock() else {
+            return;
+        };
+        history.insert(path.to_path_buf(), at_ms);
+        // Another shimmy may have recorded loads since we read the file: merge.
+        for (p, t) in load_history() {
+            let e = history.entry(p).or_insert(t);
+            *e = (*e).max(t);
+        }
+        if history.len() > HISTORY_LIMIT {
+            let mut by_age: Vec<_> = history.iter().map(|(p, t)| (*t, p.clone())).collect();
+            by_age.sort();
+            for (_, p) in by_age.iter().take(history.len() - HISTORY_LIMIT) {
+                history.remove(p);
+            }
+        }
+        let Some(file) = history_file() else {
+            return;
+        };
+        let saved = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| {
+                std::fs::write(
+                    &file,
+                    serde_json::to_vec_pretty(&*history).unwrap_or_default(),
+                )
+            });
+        if let Err(e) = saved {
+            tracing::debug!("could not save {}: {e}", file.display());
+        }
     }
 }
 
@@ -334,11 +423,41 @@ struct LoadedLlama {
     mtp: Option<MtpConfig>,
     /// Flipped after MTP fails once, so later requests go straight to plain decoding.
     mtp_failed: AtomicBool,
+    loaded_at_ms: u64,
+    load_ms: u64,
+    /// Unix ms of the last generation request.
+    last_used_ms: AtomicU64,
 }
 
 impl LoadedLlama {
+    fn info(&self) -> crate::engine::LoadedModelInfo {
+        crate::engine::LoadedModelInfo {
+            path: self.spec.base_path.clone(),
+            lora_path: self.spec.lora_path.clone(),
+            loaded_at_ms: self.loaded_at_ms,
+            load_ms: self.load_ms,
+            last_used_ms: self.last_used_ms.load(Ordering::Relaxed),
+            n_ctx: self.n_ctx(),
+            mtp_draft: self
+                .mtp
+                .filter(|_| !self.mtp_failed.load(Ordering::Relaxed))
+                .map(|m| m.n_max),
+            kv_cache: match self.cfg.kv {
+                Some((k, v)) if k == v => format!("{k:?}"),
+                Some((k, v)) => format!("{k:?}/{v:?}"),
+                None => "F16".to_string(),
+            },
+            backend: match self.cfg.n_gpu_layers {
+                0 => "CPU".to_string(),
+                n if n >= self.model.n_layer() => compiled_backend().to_string(),
+                n => format!("{} ({n} layers)", compiled_backend()),
+            },
+        }
+    }
+
     fn load(spec: ModelSpec, cfg: Arc<LlamaConfig>) -> Result<Self> {
         let be = backend()?;
+        let started = std::time::Instant::now();
         let a = &cfg.args;
 
         // Override patterns are referenced by pointer until the model is loaded.
@@ -434,6 +553,9 @@ impl LoadedLlama {
             cfg,
             mtp,
             mtp_failed: AtomicBool::new(false),
+            loaded_at_ms: crate::engine::unix_ms(std::time::SystemTime::now()),
+            load_ms: started.elapsed().as_millis() as u64,
+            last_used_ms: AtomicU64::new(0),
         })
     }
 
@@ -629,6 +751,10 @@ impl LoadedLlama {
         cancel: &AtomicBool,
     ) -> Result<GenerationOutput> {
         let be = backend()?;
+        self.last_used_ms.store(
+            crate::engine::unix_ms(std::time::SystemTime::now()),
+            Ordering::Relaxed,
+        );
         // Rendering and tokenising don't touch the context: do them before queueing.
         let text = self.render_prompt(prompt, opts.raw_prompt);
         let tokens = self.tokenize(&text);

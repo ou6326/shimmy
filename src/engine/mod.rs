@@ -63,9 +63,49 @@ pub struct ModelSpec {
     pub n_threads: Option<i32>,
 }
 
+/// A model the engine holds in memory.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct LoadedModelInfo {
+    pub path: PathBuf,
+    pub lora_path: Option<PathBuf>,
+    /// Unix milliseconds.
+    pub loaded_at_ms: u64,
+    /// How long loading the weights took.
+    pub load_ms: u64,
+    /// Unix milliseconds of the last generation request (0 = none yet).
+    pub last_used_ms: u64,
+    pub n_ctx: u32,
+    /// MTP draft length when speculative decoding is on.
+    pub mtp_draft: Option<i32>,
+    pub kv_cache: String,
+    pub backend: String,
+}
+
+pub fn unix_ms(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 #[async_trait]
 pub trait InferenceEngine: Send + Sync {
     async fn load(&self, spec: &ModelSpec) -> Result<Box<dyn LoadedModel>>;
+
+    /// Models currently in memory, most recently used first.
+    fn loaded_models(&self) -> Vec<LoadedModelInfo> {
+        Vec::new()
+    }
+
+    /// Base paths with the time (unix ms) they were last loaded, kept across restarts.
+    fn recent_models(&self) -> Vec<(PathBuf, u64)> {
+        Vec::new()
+    }
+
+    /// Drop a loaded model; memory is freed once in-flight requests finish.
+    /// Returns whether it was loaded.
+    fn unload(&self, _path: &std::path::Path) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

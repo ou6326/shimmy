@@ -309,11 +309,6 @@ async fn handle_ws_generate(state: Arc<AppState>, mut socket: WebSocket) {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct ModelListResponse {
-    pub models: Vec<ModelInfo>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
 pub struct ModelInfo {
     pub name: String,
     pub size_bytes: Option<u64>,
@@ -322,32 +317,93 @@ pub struct ModelInfo {
     pub source: String, // "registered" or "discovered"
 }
 
+/// One model file in `GET /api/models`: what it is, where it lives, and whether and
+/// when it was loaded.
+#[derive(Debug, Serialize)]
+pub struct ModelOverview {
+    /// Name to use in requests.
+    pub name: String,
+    /// Other registered names for the same file.
+    pub aliases: Vec<String>,
+    pub path: std::path::PathBuf,
+    pub size_bytes: Option<u64>,
+    pub model_type: Option<String>,
+    pub parameter_count: Option<String>,
+    pub quantization: Option<String>,
+    /// "registered" (--model-path / SHIMMY_BASE_GGUF) or "discovered".
+    pub source: String,
+    pub location: crate::auto_discovery::ModelLocation,
+    /// Present while the model is in memory.
+    pub loaded: Option<crate::engine::LoadedModelInfo>,
+    /// Unix ms of the last load, kept across restarts.
+    pub last_loaded_ms: Option<u64>,
+}
+
 pub async fn list_models(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let mut models = Vec::new();
+    let roots = crate::auto_discovery::model_roots();
+    let loaded = state.engine.loaded_models();
+    let recent: std::collections::HashMap<_, _> =
+        state.engine.recent_models().into_iter().collect();
 
-    // Add manually registered models
-    for entry in state.registry.list() {
-        models.push(ModelInfo {
-            name: entry.name.clone(),
-            size_bytes: None, // Could read file size if needed
-            model_type: None,
-            parameter_count: None,
-            source: "registered".to_string(),
+    // Discovered models are also copied into the registry; an entry that was only
+    // registered (--model-path, SHIMMY_BASE_GGUF) is listed first so its name wins
+    // when the same file is known under several names.
+    let discovered = &state.registry.discovered_models;
+    let mut candidates: Vec<(String, std::path::PathBuf, &str)> = state
+        .registry
+        .list()
+        .into_iter()
+        .filter(|e| !discovered.contains_key(&e.name))
+        .map(|e| (e.name.clone(), e.base_path.clone(), "registered"))
+        .collect();
+    candidates.sort();
+    let mut found: Vec<_> = discovered.iter().collect();
+    found.sort_by(|a, b| a.0.cmp(b.0));
+    candidates.extend(
+        found
+            .into_iter()
+            .map(|(name, d)| (name.clone(), d.path.clone(), "discovered")),
+    );
+
+    let mut models: Vec<ModelOverview> = Vec::new();
+    for (name, path, source) in candidates {
+        if let Some(existing) = models.iter_mut().find(|m| m.path == path) {
+            if existing.name != name && !existing.aliases.contains(&name) {
+                existing.aliases.push(name);
+            }
+            continue;
+        }
+        let info = crate::gguf_meta::info(&path);
+        let discovered = discovered
+            .get(&name)
+            .or_else(|| discovered.values().find(|d| d.path == path));
+        models.push(ModelOverview {
+            aliases: Vec::new(),
+            size_bytes: std::fs::metadata(&path)
+                .ok()
+                .map(|m| m.len())
+                .or(discovered.map(|d| d.size_bytes)),
+            model_type: info
+                .as_ref()
+                .and_then(|i| i.architecture.clone())
+                .or(discovered.map(|d| d.model_type.clone())),
+            parameter_count: info
+                .as_ref()
+                .and_then(|i| i.size_label.clone())
+                .or(discovered.and_then(|d| d.parameter_count.clone())),
+            quantization: info
+                .as_ref()
+                .and_then(|i| i.quantization().map(str::to_string))
+                .or(discovered.and_then(|d| d.quantization.clone())),
+            source: source.to_string(),
+            location: crate::auto_discovery::locate(&path, &roots),
+            loaded: loaded.iter().find(|l| l.path == path).cloned(),
+            last_loaded_ms: recent.get(&path).copied(),
+            name,
+            path,
         });
     }
-
-    // Add discovered models
-    for (name, discovered) in &state.registry.discovered_models {
-        models.push(ModelInfo {
-            name: name.clone(),
-            size_bytes: Some(discovered.size_bytes),
-            model_type: Some(discovered.model_type.clone()),
-            parameter_count: discovered.parameter_count.clone(),
-            source: "discovered".to_string(),
-        });
-    }
-
-    Json(ModelListResponse { models })
+    Json(serde_json::json!({ "models": models }))
 }
 
 pub async fn discover_models(State(_state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -393,41 +449,81 @@ pub async fn discover_models(State(_state): State<Arc<AppState>>) -> impl IntoRe
 
 use axum::extract::Path;
 
-pub async fn load_model(
-    State(_state): State<Arc<AppState>>,
-    Path(name): Path<String>,
-) -> impl IntoResponse {
-    // Simple model loading endpoint - future enhancement
-    // Dynamic model loading: Model is loaded fresh for each request for isolation
-    // For now, return a placeholder response
-    Json(serde_json::json!({
-        "message": format!("Model {} load requested", name),
-        "status": "pending"
-    }))
+fn unknown_model(name: &str) -> axum::response::Response {
+    (
+        axum::http::StatusCode::NOT_FOUND,
+        Json(serde_json::json!({
+            "error": {"message": format!("model '{name}' not found"), "type": "not_found_error"}
+        })),
+    )
+        .into_response()
 }
 
-pub async fn unload_model(
-    State(_state): State<Arc<AppState>>,
+/// Load a model into memory (evicting others beyond SHIMMY_MAX_LOADED_MODELS).
+pub async fn load_model(
+    State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> impl IntoResponse {
-    // Simple model unloading endpoint - future enhancement
-    // Model unloading: Handled automatically via Rust's Drop trait when response completes
+    let Some(spec) = state.registry.to_spec(&name) else {
+        return unknown_model(&name);
+    };
+    match state.engine.load(&spec).await {
+        Ok(_) => {
+            let info = state
+                .engine
+                .loaded_models()
+                .into_iter()
+                .find(|l| l.path == spec.base_path);
+            Json(serde_json::json!({"model": name, "status": "loaded", "loaded": info}))
+                .into_response()
+        }
+        Err(e) => {
+            tracing::error!("loading {name} failed: {e:#}");
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({
+                    "error": {"message": format!("{e:#}"), "type": "server_error"}
+                })),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// Drop a model from memory; in-flight requests finish first.
+pub async fn unload_model(
+    State(state): State<Arc<AppState>>,
+    Path(name): Path<String>,
+) -> impl IntoResponse {
+    let Some(spec) = state.registry.to_spec(&name) else {
+        return unknown_model(&name);
+    };
+    let unloaded = state.engine.unload(&spec.base_path);
     Json(serde_json::json!({
-        "message": format!("Model {} unload requested", name),
-        "status": "pending"
+        "model": name,
+        "status": if unloaded { "unloaded" } else { "not_loaded" }
     }))
+    .into_response()
 }
 
 pub async fn model_status(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> impl IntoResponse {
-    // Model status: Reports operational status with memory and load information
+    let Some(spec) = state.registry.to_spec(&name) else {
+        return unknown_model(&name);
+    };
+    let loaded = state
+        .engine
+        .loaded_models()
+        .into_iter()
+        .find(|l| l.path == spec.base_path);
     Json(serde_json::json!({
         "model": name,
-        "status": "unknown",
-        "loaded": false
+        "status": if loaded.is_some() { "loaded" } else { "not_loaded" },
+        "loaded": loaded,
     }))
+    .into_response()
 }
 
 #[allow(dead_code)] // route stub — reserved for future tool integration; not yet registered in router
@@ -905,33 +1001,6 @@ mod tests {
         assert_eq!(info.source, "registered");
     }
 
-    #[test]
-    fn test_model_list_response_structure() {
-        let response = ModelListResponse {
-            models: vec![
-                ModelInfo {
-                    name: "model1".to_string(),
-                    size_bytes: Some(1000),
-                    model_type: None,
-                    parameter_count: None,
-                    source: "registered".to_string(),
-                },
-                ModelInfo {
-                    name: "model2".to_string(),
-                    size_bytes: Some(2000),
-                    model_type: Some("gguf".to_string()),
-                    parameter_count: Some("3B".to_string()),
-                    source: "discovered".to_string(),
-                },
-            ],
-        };
-
-        assert_eq!(response.models.len(), 2);
-        assert_eq!(response.models[0].name, "model1");
-        assert_eq!(response.models[1].name, "model2");
-        assert_eq!(response.models[1].model_type.as_ref().unwrap(), "gguf");
-    }
-
     #[tokio::test]
     async fn test_list_models_with_discovered_models() {
         use crate::model_registry::{ModelEntry, Registry};
@@ -1102,38 +1171,6 @@ mod tests {
         assert!(debug_str.contains("test"));
         assert!(debug_str.contains("gguf"));
         assert!(debug_str.contains("7B"));
-    }
-
-    #[test]
-    fn test_serialization_of_structures() {
-        // Test serialization of key structures
-        let model_list = ModelListResponse {
-            models: vec![ModelInfo {
-                name: "test1".to_string(),
-                size_bytes: Some(1000),
-                model_type: Some("gguf".to_string()),
-                parameter_count: Some("7B".to_string()),
-                source: "registered".to_string(),
-            }],
-        };
-
-        let json = serde_json::to_string(&model_list).unwrap();
-        assert!(json.contains("test1"));
-        assert!(json.contains("7B"));
-
-        let parsed: ModelListResponse = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.models.len(), 1);
-        assert_eq!(parsed.models[0].name, "test1");
-
-        let gen_response = GenerateResponse {
-            response: "Test response".to_string(),
-        };
-
-        let json = serde_json::to_string(&gen_response).unwrap();
-        assert!(json.contains("Test response"));
-
-        let parsed: GenerateResponse = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed.response, "Test response");
     }
 
     #[test]

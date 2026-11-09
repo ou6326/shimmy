@@ -517,3 +517,39 @@ async fn native_raw_prompt_reaches_engine_unchanged() {
     assert_eq!(calls[0].0, "literal completion prefix");
     assert!(calls[0].1.raw_prompt);
 }
+
+#[tokio::test]
+async fn model_overview_lists_each_file_once_and_unknown_models_404() {
+    use tower::ServiceExt;
+    let (state, _) = state();
+    let app = shimmy::server::router(
+        state,
+        shimmy::security::ApiSecurity::new(None, vec![]).unwrap(),
+    );
+    let get = |uri: &str| {
+        axum::http::Request::builder()
+            .uri(uri)
+            .body(axum::body::Body::empty())
+            .unwrap()
+    };
+    let response = app.clone().oneshot(get("/api/models")).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let json: Value = serde_json::from_slice(&body).unwrap();
+    let test_chat: Vec<_> = json["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|m| m["path"] == "unused-test.gguf")
+        .collect();
+    assert_eq!(test_chat.len(), 1);
+    assert_eq!(test_chat[0]["name"], "test-chat");
+    assert_eq!(test_chat[0]["source"], "registered");
+    assert!(test_chat[0]["loaded"].is_null());
+    assert!(test_chat[0]["location"]["kind"].is_string());
+
+    let response = app.oneshot(get("/api/models/nope/status")).await.unwrap();
+    assert_eq!(response.status(), 404);
+}

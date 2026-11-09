@@ -20,8 +20,52 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; }
 body { margin: 0; background: var(--bg); color: var(--fg);
-  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
-  display: flex; flex-direction: column; }
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+.app { display: flex; height: 100%; }
+.chat { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* Models sidebar */
+.models { width: 340px; flex: none; border-right: 1px solid var(--border); background: var(--panel);
+  display: flex; flex-direction: column; min-height: 0; }
+.models[hidden] { display: none; }
+.models-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; }
+.models-head strong { flex: 1; font-size: 14px; }
+.models-tools { display: grid; gap: 8px; padding: 0 12px 10px; }
+.models-tools input { width: 100%; background: var(--bg); border: 1px solid var(--border);
+  border-radius: 6px; padding: 5px 8px; }
+.seg { display: flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.seg button { flex: 1; border: 0; border-radius: 0; padding: 4px 8px; background: transparent; }
+.seg button.on { background: var(--accent); color: var(--accent-fg); }
+.models-body { overflow-y: auto; flex: 1; padding: 0 8px 12px; }
+.section-title { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+  padding: 10px 6px 4px; }
+.loaded-card { border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; margin: 4px 0; }
+.loaded-card .row-top { display: flex; align-items: center; gap: 8px; }
+.loaded-card .name { flex: 1; font-weight: 600; overflow-wrap: anywhere; }
+.facts { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.model-row { display: flex; gap: 8px; align-items: center; padding: 6px 6px; border-radius: 6px;
+  cursor: pointer; }
+.model-row:hover { background: var(--bg); }
+.model-row.selected { background: var(--user); }
+.model-row .main { flex: 1; min-width: 0; }
+.model-row .name { overflow-wrap: anywhere; font-size: 14px; }
+.model-row .when { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.model-row button { padding: 2px 8px; font-size: 12px; visibility: hidden; }
+.model-row:hover button, .model-row.selected button, .model-row button.busy { visibility: visible; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--border);
+  flex: none; }
+.dot.on { background: #2e9d4e; }
+details.group > summary { cursor: pointer; padding: 8px 6px 4px; list-style: none; }
+details.group > summary::-webkit-details-marker { display: none; }
+details.group > summary .kind { font-weight: 600; font-size: 13px; }
+details.group > summary .root { display: block; font-size: 11px; color: var(--muted);
+  overflow-wrap: anywhere; }
+.models-note { color: var(--muted); font-size: 13px; padding: 8px 6px; }
+.model-chip { display: flex; align-items: center; gap: 6px; max-width: 46vw; }
+.model-chip span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 760px) {
+  .models { position: fixed; inset: 0 auto 0 0; z-index: 10; width: min(340px, 88vw);
+    box-shadow: 0 0 32px rgba(0,0,0,.3); padding-top: env(safe-area-inset-top, 0px); }
+}
 header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px;
   border-bottom: 1px solid var(--border); background: var(--panel); }
 header h1 { font-size: 15px; margin: 0 8px 0 0; font-weight: 600; }
@@ -65,9 +109,31 @@ footer { border-top: 1px solid var(--border); background: var(--panel); padding:
 </style>
 </head>
 <body>
+<div class="app">
+<aside class="models" id="models">
+  <div class="models-head">
+    <strong>Models</strong>
+    <button id="models-refresh" type="button" title="Refresh">Refresh</button>
+    <button id="models-close" type="button" title="Hide">Hide</button>
+  </div>
+  <div class="models-tools">
+    <input id="model-filter" type="search" placeholder="Filter models">
+    <div class="seg" role="tablist">
+      <button type="button" data-view="recent" class="on">Recent</button>
+      <button type="button" data-view="folder">By folder</button>
+    </div>
+  </div>
+  <div class="models-body">
+    <div id="loaded-box"></div>
+    <div id="model-list"></div>
+  </div>
+</aside>
+<div class="chat">
 <header>
   <h1>shimmy</h1>
-  <select id="model" title="Model"></select>
+  <button id="model-toggle" class="model-chip" type="button" title="Models">
+    <span class="dot" id="model-dot"></span><span id="model-name">(no model)</span>
+  </button>
   <span class="spacer"></span>
   <button id="clear" type="button">New chat</button>
   <details class="settings">
@@ -88,6 +154,8 @@ footer { border-top: 1px solid var(--border); background: var(--panel); padding:
     <button id="send" class="primary" type="submit">Send</button>
   </form>
 </footer>
+</div>
+</div>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -105,7 +173,9 @@ for (const id of ["system", "temperature", "max_tokens", "apikey"]) {
 }
 $("thinking").checked = store.get("thinking", false);
 $("thinking").addEventListener("change", () => store.set("thinking", $("thinking").checked));
-$("model").addEventListener("change", () => store.set("model", $("model").value));
+let currentModel = store.get("model", "");
+let models = [];
+let view = store.get("modelView", "recent");
 
 function headers() {
   const h = { "Content-Type": "application/json" };
@@ -114,20 +184,192 @@ function headers() {
   return h;
 }
 
-async function loadModels() {
-  const sel = $("model");
+function fmtSize(bytes) {
+  if (!bytes) return "";
+  const gb = bytes / 2 ** 30;
+  return gb >= 1 ? gb.toFixed(1) + " GB" : (bytes / 2 ** 20).toFixed(0) + " MB";
+}
+
+function ago(ms) {
+  if (!ms) return "";
+  const s = (Date.now() - ms) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  if (s < 86400 * 30) return Math.floor(s / 86400) + " d ago";
+  return new Date(ms).toLocaleDateString();
+}
+
+const lastActive = (m) => Math.max(m.loaded ? Math.max(m.loaded.last_used_ms, m.loaded.loaded_at_ms) : 0, m.last_loaded_ms || 0);
+const factsOf = (m) => [m.model_type, m.parameter_count, m.quantization, fmtSize(m.size_bytes)].filter(Boolean).join(" · ");
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+async function modelAction(m, action, button) {
+  button.disabled = true;
+  button.classList.add("busy");
+  button.textContent = action === "load" ? "Loading…" : "Ejecting…";
   try {
-    const r = await fetch("/v1/models", { headers: headers() });
-    if (!r.ok) throw new Error(r.status === 401 ? "API key required (Settings)" : "HTTP " + r.status);
-    const ids = (await r.json()).data.map((m) => m.id).sort();
-    sel.replaceChildren(...ids.map((id) => new Option(id, id)));
-    const saved = store.get("model", "");
-    if (ids.includes(saved)) sel.value = saved;
-    if (!ids.length) sel.replaceChildren(new Option("(no models found)", ""));
+    const r = await fetch("/api/models/" + encodeURIComponent(m.name) + "/" + action, { method: "POST", headers: headers() });
+    if (!r.ok) {
+      let msg = "HTTP " + r.status;
+      try { msg = (await r.json()).error?.message || msg; } catch {}
+      addBubble("error", (action === "load" ? "Loading " : "Ejecting ") + m.name + " failed: " + msg);
+    }
   } catch (e) {
-    sel.replaceChildren(new Option("(" + e.message + ")", ""));
+    addBubble("error", e.message);
+  }
+  await loadModels();
+}
+
+function selectModel(name) {
+  currentModel = name;
+  store.set("model", name);
+  renderModels();
+}
+
+function modelRow(m, extra) {
+  const row = el("div", "model-row" + (m.name === currentModel ? " selected" : ""));
+  row.title = m.path + (m.aliases.length ? "\nAlso: " + m.aliases.join(", ") : "");
+  row.append(el("span", "dot" + (m.loaded ? " on" : "")));
+  const main = el("div", "main");
+  main.append(el("div", "name", m.name));
+  const facts = [factsOf(m), extra].filter(Boolean).join(" · ");
+  if (facts) main.append(el("div", "facts", facts));
+  row.append(main);
+  row.append(el("span", "when", m.loaded ? "loaded" : ago(m.last_loaded_ms)));
+  const btn = el("button", "", m.loaded ? "Eject" : "Load");
+  btn.type = "button";
+  btn.addEventListener("click", (ev) => { ev.stopPropagation(); modelAction(m, m.loaded ? "unload" : "load", btn); });
+  row.append(btn);
+  row.addEventListener("click", () => selectModel(m.name));
+  return row;
+}
+
+function renderLoaded() {
+  const box = $("loaded-box");
+  box.replaceChildren();
+  const loaded = models.filter((m) => m.loaded);
+  if (!loaded.length) return;
+  box.append(el("div", "section-title", "In memory"));
+  for (const m of loaded) {
+    const l = m.loaded;
+    const card = el("div", "loaded-card");
+    const top = el("div", "row-top");
+    top.append(el("span", "dot on"), el("span", "name", m.name));
+    const eject = el("button", "", "Eject");
+    eject.type = "button";
+    eject.addEventListener("click", () => modelAction(m, "unload", eject));
+    const use = el("button", "", m.name === currentModel ? "In use" : "Use");
+    use.type = "button";
+    use.disabled = m.name === currentModel;
+    use.addEventListener("click", () => selectModel(m.name));
+    top.append(use, eject);
+    card.append(top);
+    card.append(el("div", "facts", factsOf(m)));
+    card.append(el("div", "facts", [
+      "ctx " + l.n_ctx, "KV " + l.kv_cache, l.mtp_draft ? "MTP " + l.mtp_draft : "", l.backend,
+    ].filter(Boolean).join(" · ")));
+    card.append(el("div", "facts",
+      "loaded " + ago(l.loaded_at_ms) + " in " + (l.load_ms / 1000).toFixed(1) + " s" +
+      (l.last_used_ms ? " · used " + ago(l.last_used_ms) : "")));
+    card.title = m.path;
+    box.append(card);
   }
 }
+
+function renderModels() {
+  const list = $("model-list");
+  list.replaceChildren();
+  for (const b of document.querySelectorAll(".seg button")) b.classList.toggle("on", b.dataset.view === view);
+  renderLoaded();
+
+  const q = $("model-filter").value.trim().toLowerCase();
+  const shown = models.filter((m) => !q || [m.name, m.path, ...m.aliases].join(" ").toLowerCase().includes(q));
+  if (!shown.length) {
+    list.append(el("div", "models-note", models.length ? "No model matches." : "No models found."));
+  } else if (view === "recent") {
+    const used = shown.filter(lastActive).sort((a, b) => lastActive(b) - lastActive(a));
+    const rest = shown.filter((m) => !lastActive(m)).sort((a, b) => a.name.localeCompare(b.name));
+    if (used.length) {
+      list.append(el("div", "section-title", "Recently loaded"));
+      for (const m of used) list.append(modelRow(m));
+    }
+    if (rest.length) {
+      list.append(el("div", "section-title", "Never loaded"));
+      for (const m of rest) list.append(modelRow(m));
+    }
+  } else {
+    const groups = new Map();
+    for (const m of shown) {
+      const key = m.location.kind + "\u0000" + m.location.root;
+      if (!groups.has(key)) groups.set(key, { kind: m.location.kind, root: m.location.root, items: [] });
+      groups.get(key).items.push(m);
+    }
+    const sep = (p) => p.replace(/\\/g, "/");
+    for (const g of [...groups.values()].sort((a, b) => a.kind.localeCompare(b.kind) || a.root.localeCompare(b.root))) {
+      const d = el("details", "group");
+      d.open = true;
+      const sum = el("summary");
+      sum.append(el("span", "kind", g.kind + " (" + g.items.length + ")"), el("span", "root", g.root));
+      d.append(sum);
+      const root = sep(g.root).replace(/\/+$/, "");
+      for (const m of g.items.sort((a, b) => a.name.localeCompare(b.name))) {
+        // Folder inside the store, e.g. "lmstudio-community/Qwen3-4B-GGUF".
+        const rel = sep(m.path).slice(root.length + 1).split("/").slice(0, -1).join("/");
+        d.append(modelRow(m, g.kind === "Ollama" ? "" : rel));
+      }
+      list.append(d);
+    }
+  }
+
+  const cur = models.find((m) => m.name === currentModel || m.aliases.includes(currentModel));
+  $("model-name").textContent = cur ? cur.name : currentModel || "(no model)";
+  $("model-dot").className = "dot" + (cur && cur.loaded ? " on" : "");
+}
+
+async function loadModels() {
+  try {
+    const r = await fetch("/api/models", { headers: headers() });
+    if (!r.ok) throw new Error(r.status === 401 ? "API key required (Settings)" : "HTTP " + r.status);
+    models = (await r.json()).models;
+    const known = (n) => models.some((m) => m.name === n || m.aliases.includes(n));
+    if (!known(currentModel)) {
+      const pick = models.find((m) => m.loaded) ||
+        [...models].sort((a, b) => lastActive(b) - lastActive(a))[0];
+      currentModel = pick ? pick.name : "";
+      store.set("model", currentModel);
+    }
+  } catch (e) {
+    models = [];
+    $("model-list").replaceChildren(el("div", "models-note", e.message));
+  }
+  renderModels();
+}
+
+for (const b of document.querySelectorAll(".seg button")) {
+  b.addEventListener("click", () => { view = b.dataset.view; store.set("modelView", view); renderModels(); });
+}
+$("model-filter").addEventListener("input", renderModels);
+$("models-refresh").addEventListener("click", loadModels);
+function setPanel(open) {
+  $("models").hidden = !open;
+  store.set("modelsOpen", open);
+}
+$("models-close").addEventListener("click", () => setPanel(false));
+$("model-toggle").addEventListener("click", () => {
+  const open = $("models").hidden;
+  setPanel(open);
+  if (open) loadModels();
+});
+setPanel(store.get("modelsOpen", window.innerWidth > 760));
+// Keep "loaded" / "used" fresh while the panel is visible.
+setInterval(() => { if (!$("models").hidden && !controller) loadModels(); }, 15000);
 $("apikey").addEventListener("change", loadModels);
 
 // Minimal, safe rendering: escape everything, then turn ``` fences and `code` into elements.
@@ -226,7 +468,7 @@ function setBusy(busy) {
 }
 
 async function send(text) {
-  const model = $("model").value;
+  const model = currentModel;
   if (!model) { addBubble("error", "No model selected."); return; }
   if (!messages.length) $("thread").replaceChildren();
   messages.push({ role: "user", content: text });
@@ -319,6 +561,7 @@ async function send(text) {
   renderAssistant(box, text_out, meta);
   messages.push({ role: "assistant", content: text_out, meta });
   store.set("messages", messages);
+  loadModels();
 }
 
 $("form").addEventListener("submit", (ev) => {
