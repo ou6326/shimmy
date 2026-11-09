@@ -351,7 +351,7 @@ pub async fn list_models(State(state): State<Arc<AppState>>) -> impl IntoRespons
     let discovered = &state.registry.discovered_models;
     let mut candidates: Vec<(String, std::path::PathBuf, &str)> = state
         .registry
-        .list()
+        .registered()
         .into_iter()
         .filter(|e| !discovered.contains_key(&e.name))
         .map(|e| (e.name.clone(), e.base_path.clone(), "registered"))
@@ -488,6 +488,70 @@ pub async fn load_model(
                 .into_response()
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LoadPathRequest {
+    /// GGUF file to load.
+    pub path: std::path::PathBuf,
+    /// Name to register it under (default: the file stem).
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// Load a GGUF by path, registering it first when the server doesn't know it yet.
+/// A second `shimmy serve --model-path X` on the same port hands its model here.
+pub async fn load_model_path(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<LoadPathRequest>,
+) -> impl IntoResponse {
+    let bad = |msg: String| {
+        (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": {"message": msg, "type": "invalid_request_error"}})),
+        )
+            .into_response()
+    };
+    let path = req.path;
+    if !path.is_file() {
+        return bad(format!("{} is not a file", path.display()));
+    }
+    match crate::gguf_meta::info(&path).map(|i| i.kind()) {
+        Some(crate::gguf_meta::GgufKind::TextGeneration) => {}
+        Some(kind) => {
+            return bad(format!(
+                "{} is not a text-generation model ({kind:?})",
+                path.display()
+            ))
+        }
+        None => return bad(format!("{} is not a GGUF file", path.display())),
+    }
+    let name = match state.registry.name_for_path(&path) {
+        Some(name) => name,
+        None => {
+            let base = req.name.unwrap_or_else(|| {
+                path.file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "model".into())
+            });
+            let name = std::iter::once(base.clone())
+                .chain((2..).map(|i| format!("{base}-{i}")))
+                .find(|n| !state.registry.contains(n))
+                .unwrap_or(base);
+            state
+                .registry
+                .register_runtime(crate::model_registry::ModelEntry {
+                    name: name.clone(),
+                    base_path: path.clone(),
+                    lora_path: None,
+                    template: None,
+                    ctx_len: None,
+                    n_threads: None,
+                });
+            name
+        }
+    };
+    load_model(State(state), Path(name)).await.into_response()
 }
 
 /// Drop a model from memory; in-flight requests finish first.

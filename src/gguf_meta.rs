@@ -358,6 +358,234 @@ pub fn info(path: &Path) -> Option<Arc<GgufInfo>> {
     value
 }
 
+/// Shape facts and per-tensor byte sizes, for estimating memory before loading.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GgufLayout {
+    pub architecture: String,
+    /// `<arch>.block_count` (includes bundled NextN/MTP layers).
+    pub n_layer: u32,
+    pub n_embd: u64,
+    pub vocab_size: u64,
+    /// KV heads per layer (`attention.head_count_kv`, a scalar or per-layer array);
+    /// 0 marks a layer without attention (recurrent / hybrid models).
+    pub n_head_kv: Vec<u64>,
+    pub n_head: Vec<u64>,
+    pub key_length: Option<u64>,
+    pub value_length: Option<u64>,
+    /// Hybrid models with attention every N layers (Qwen3.5 Gated DeltaNet).
+    pub full_attention_interval: Option<u64>,
+    /// `attention.recurrent_layers`: per layer, true for a recurrent (non-attention) block.
+    pub recurrent_layers: Vec<bool>,
+    /// SSM / linear-attention state shape (`ssm.*`).
+    pub ssm_inner_size: u64,
+    pub ssm_state_size: u64,
+    pub ssm_conv_kernel: u64,
+    pub ssm_group_count: u64,
+    pub nextn_predict_layers: u32,
+    /// `(name, bytes)` for every tensor.
+    pub tensors: Vec<(String, u64)>,
+}
+
+impl GgufLayout {
+    fn per_layer(v: &[u64], n: usize) -> Vec<u64> {
+        match v {
+            [] => vec![0; n],
+            [x] => vec![*x; n],
+            _ => v
+                .iter()
+                .copied()
+                .chain(std::iter::repeat(0))
+                .take(n)
+                .collect(),
+        }
+    }
+
+    /// Attention layers among the first `n` blocks and their KV width (elements per
+    /// token for K and for V).
+    pub fn kv_per_token(&self, layers: std::ops::Range<usize>) -> (u64, u64) {
+        let n = self.n_layer as usize;
+        let heads_kv = Self::per_layer(&self.n_head_kv, n);
+        let heads = Self::per_layer(&self.n_head, n);
+        let (mut k, mut v) = (0u64, 0u64);
+        for il in layers.filter(|&il| il < n) {
+            if let Some(&recurrent) = self.recurrent_layers.get(il) {
+                if recurrent {
+                    continue;
+                }
+            } else if let Some(interval) = self.full_attention_interval.filter(|&i| i > 1) {
+                if !(il as u64 + 1).is_multiple_of(interval) {
+                    continue;
+                }
+            }
+            let kv = heads_kv[il];
+            if kv == 0 {
+                continue;
+            }
+            let head_dim = self.n_embd / heads[il].max(1);
+            k += kv * self.key_length.unwrap_or(head_dim);
+            v += kv * self.value_length.unwrap_or(head_dim);
+        }
+        (k, v)
+    }
+
+    /// Bytes of recurrent state per sequence (Mamba / Gated DeltaNet layers):
+    /// the SSM state plus the convolution window, in F32.
+    pub fn recurrent_state_bytes(&self) -> u64 {
+        let layers = self.recurrent_layers.iter().filter(|&&r| r).count() as u64;
+        let layers = if layers == 0 && self.ssm_inner_size > 0 && self.recurrent_layers.is_empty() {
+            u64::from(self.n_layer) // pure SSM models
+        } else {
+            layers
+        };
+        let conv_channels = self.ssm_inner_size + 2 * self.ssm_group_count * self.ssm_state_size;
+        let per_layer = self.ssm_inner_size * self.ssm_state_size
+            + self.ssm_conv_kernel.saturating_sub(1) * conv_channels;
+        layers * per_layer * 4
+    }
+}
+
+fn read_numbers<R: Read + Seek>(r: &mut R, ty: u32) -> io::Result<Vec<u64>> {
+    if ty == GGUF_TYPE_ARRAY {
+        let elem = read_u32(r)?;
+        let count = read_u64(r)?;
+        if fixed_size(elem).is_none() || count > 1 << 20 {
+            for _ in 0..count {
+                skip_value(r, elem)?;
+            }
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            out.push(if elem == 7 {
+                // bool
+                let mut b = [0u8; 1];
+                r.read_exact(&mut b)?;
+                u64::from(b[0])
+            } else {
+                read_scalar_u64(r, elem)?.unwrap_or(0)
+            });
+        }
+        Ok(out)
+    } else if fixed_size(ty).is_some() {
+        Ok(read_scalar_u64(r, ty)?.into_iter().collect())
+    } else {
+        skip_value(r, ty).map(|()| Vec::new())
+    }
+}
+
+/// Read the shape metadata and tensor table of a GGUF stream; `file_len` sizes the
+/// last tensor.
+pub fn read_layout<R: Read + Seek>(r: &mut R, file_len: u64) -> io::Result<GgufLayout> {
+    let mut magic = [0u8; 4];
+    r.read_exact(&mut magic)?;
+    if &magic != b"GGUF" {
+        return Err(invalid("not a GGUF file"));
+    }
+    if read_u32(r)? < 2 {
+        return Err(invalid("GGUF v1 is not supported"));
+    }
+    let n_tensors = read_u64(r)?;
+    let n_kv = read_u64(r)?;
+    let mut layout = GgufLayout::default();
+    let mut alignment = 32u64;
+    let mut arch_keys: Vec<(String, Vec<u64>)> = Vec::new();
+    const SUFFIXES: [&str; 13] = [
+        ".attention.recurrent_layers",
+        ".ssm.inner_size",
+        ".ssm.state_size",
+        ".ssm.conv_kernel",
+        ".ssm.group_count",
+        ".block_count",
+        ".embedding_length",
+        ".attention.head_count_kv",
+        ".attention.head_count",
+        ".attention.key_length",
+        ".attention.value_length",
+        ".full_attention_interval",
+        ".nextn_predict_layers",
+    ];
+    for _ in 0..n_kv {
+        let key = read_string(r)?;
+        let ty = read_u32(r)?;
+        if key == "general.architecture" && ty == GGUF_TYPE_STRING {
+            layout.architecture = read_string(r)?;
+        } else if key == "general.alignment" {
+            alignment = read_numbers(r, ty)?.first().copied().unwrap_or(32).max(1);
+        } else if key == "tokenizer.ggml.tokens" && ty == GGUF_TYPE_ARRAY {
+            let at = r.stream_position()?;
+            let _elem = read_u32(r)?;
+            layout.vocab_size = read_u64(r)?;
+            r.seek(SeekFrom::Start(at))?;
+            skip_value(r, ty)?;
+        } else if SUFFIXES.iter().any(|s| key.ends_with(s)) {
+            let v = read_numbers(r, ty)?;
+            arch_keys.push((key, v));
+        } else {
+            skip_value(r, ty)?;
+        }
+    }
+    let arch = layout.architecture.clone();
+    for (key, v) in arch_keys {
+        let Some(k) = key.strip_prefix(&arch).and_then(|k| k.strip_prefix('.')) else {
+            continue;
+        };
+        let first = v.first().copied();
+        match k {
+            "block_count" => layout.n_layer = first.unwrap_or(0) as u32,
+            "embedding_length" => layout.n_embd = first.unwrap_or(0),
+            "attention.head_count_kv" => layout.n_head_kv = v,
+            "attention.head_count" => layout.n_head = v,
+            "attention.key_length" => layout.key_length = first,
+            "attention.value_length" => layout.value_length = first,
+            "full_attention_interval" => layout.full_attention_interval = first,
+            "nextn_predict_layers" => layout.nextn_predict_layers = first.unwrap_or(0) as u32,
+            "attention.recurrent_layers" => {
+                layout.recurrent_layers = v.iter().map(|&b| b != 0).collect()
+            }
+            "ssm.inner_size" => layout.ssm_inner_size = first.unwrap_or(0),
+            "ssm.state_size" => layout.ssm_state_size = first.unwrap_or(0),
+            "ssm.conv_kernel" => layout.ssm_conv_kernel = first.unwrap_or(0),
+            "ssm.group_count" => layout.ssm_group_count = first.unwrap_or(0),
+            _ => {}
+        }
+    }
+    if layout.n_head_kv.is_empty() {
+        layout.n_head_kv = layout.n_head.clone();
+    }
+
+    // Tensor infos: name, n_dims, dims, type, offset (relative to the data section).
+    let mut offsets: Vec<(String, u64)> = Vec::with_capacity(n_tensors as usize);
+    for _ in 0..n_tensors {
+        let name = read_string(r)?;
+        let n_dims = read_u32(r)?;
+        r.seek(SeekFrom::Current(8 * i64::from(n_dims)))?;
+        let _ty = read_u32(r)?;
+        offsets.push((name, read_u64(r)?));
+    }
+    let header_end = r.stream_position()?;
+    let data_start = header_end.div_ceil(alignment) * alignment;
+    let data_len = file_len.saturating_sub(data_start);
+    let mut order: Vec<usize> = (0..offsets.len()).collect();
+    order.sort_by_key(|&i| offsets[i].1);
+    let mut sizes = vec![0u64; offsets.len()];
+    for (pos, &i) in order.iter().enumerate() {
+        let end = order.get(pos + 1).map_or(data_len, |&next| offsets[next].1);
+        sizes[i] = end.saturating_sub(offsets[i].1);
+    }
+    layout.tensors = offsets
+        .into_iter()
+        .zip(sizes)
+        .map(|((name, _), size)| (name, size))
+        .collect();
+    Ok(layout)
+}
+
+/// Shape and tensor table of a GGUF file (not cached; used once at startup).
+pub fn layout(path: &Path) -> io::Result<GgufLayout> {
+    let len = std::fs::metadata(path)?.len();
+    read_layout(&mut BufReader::new(std::fs::File::open(path)?), len)
+}
+
 /// Number of bundled multi-token-prediction (NextN / MTP) layers; 0 when absent.
 pub fn nextn_predict_layers(path: &Path) -> u32 {
     info(path).map_or(0, |i| i.nextn_predict_layers)

@@ -42,15 +42,15 @@ pub struct ModelEntry {
 pub struct Registry {
     inner: HashMap<String, ModelEntry>,
     pub discovered_models: HashMap<String, DiscoveredModel>,
+    /// Models registered while serving (`POST /api/models/load` with a path), shared
+    /// by every clone of the registry.
+    runtime: std::sync::Arc<parking_lot::RwLock<HashMap<String, ModelEntry>>>,
 }
 
 // Alias for backward compatibility and mission expectations; use `Registry` directly.
 impl Registry {
     pub fn new() -> Self {
-        Self {
-            inner: HashMap::new(),
-            discovered_models: HashMap::new(),
-        }
+        Self::default()
     }
 
     pub fn with_discovery() -> Self {
@@ -111,9 +111,55 @@ impl Registry {
     pub fn list(&self) -> Vec<&ModelEntry> {
         self.inner.values().collect()
     }
+
+    /// Registered entries, including those added while serving.
+    pub fn registered(&self) -> Vec<ModelEntry> {
+        let mut out: Vec<ModelEntry> = self.inner.values().cloned().collect();
+        out.extend(self.runtime.read().values().cloned());
+        out
+    }
+
+    /// Register a model while serving; visible to every clone of this registry.
+    pub fn register_runtime(&self, e: ModelEntry) {
+        self.runtime.write().insert(e.name.clone(), e);
+    }
+
+    /// Any name under which `path` is known.
+    pub fn name_for_path(&self, path: &std::path::Path) -> Option<String> {
+        let same = |p: &std::path::Path| {
+            p == path
+                || std::fs::canonicalize(p).ok().as_deref()
+                    == std::fs::canonicalize(path).ok().as_deref()
+        };
+        let mut registered = self.registered();
+        registered.sort_by(|a, b| a.name.cmp(&b.name));
+        registered
+            .into_iter()
+            .find(|e| same(&e.base_path))
+            .map(|e| e.name)
+            .or_else(|| {
+                let mut found: Vec<_> = self
+                    .discovered_models
+                    .iter()
+                    .filter(|(_, d)| same(&d.path))
+                    .map(|(n, _)| n.clone())
+                    .collect();
+                found.sort();
+                found.into_iter().next()
+            })
+    }
+
+    /// Whether `name` is taken by any registered or discovered model.
+    pub fn contains(&self, name: &str) -> bool {
+        self.inner.contains_key(name)
+            || self.runtime.read().contains_key(name)
+            || self.discovered_models.contains_key(name)
+    }
+
     pub fn list_all_available(&self) -> Vec<String> {
         let mut available = Vec::new();
         available.extend(self.inner.keys().cloned());
+        available.extend(self.runtime.read().keys().cloned());
         available.extend(self.discovered_models.keys().cloned());
         available.sort();
         available.dedup();
@@ -121,8 +167,9 @@ impl Registry {
     }
 
     pub fn to_spec(&self, name: &str) -> Option<ModelSpec> {
-        // Try manually registered first
-        if let Some(e) = self.inner.get(name) {
+        // Try manually registered first, then models registered while serving
+        let runtime = self.runtime.read().get(name).cloned();
+        if let Some(e) = self.inner.get(name).or(runtime.as_ref()) {
             return Some(ModelSpec {
                 name: e.name.clone(),
                 base_path: e.base_path.clone(),

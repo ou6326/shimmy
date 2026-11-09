@@ -222,6 +222,208 @@ impl Default for LlamaConfig {
     }
 }
 
+/// Bytes per KV cache element of a given type (quantised types are 32-element blocks).
+fn kv_elem_bytes(t: KvCacheType) -> f64 {
+    match t {
+        KvCacheType::F32 => 4.0,
+        KvCacheType::F16 | KvCacheType::BF16 => 2.0,
+        KvCacheType::Q8_0 => 34.0 / 32.0,
+        KvCacheType::Q5_1 => 24.0 / 32.0,
+        KvCacheType::Q5_0 => 22.0 / 32.0,
+        KvCacheType::Q4_1 => 20.0 / 32.0,
+        KvCacheType::Q4_0 | KvCacheType::IQ4_NL => 18.0 / 32.0,
+        _ => 2.0,
+    }
+}
+
+/// Projected memory use of a model under the current settings, from its GGUF
+/// tensor table and shape metadata (before anything is loaded).
+#[derive(Debug, Clone, Default)]
+pub struct MemoryEstimate {
+    pub n_ctx: u32,
+    pub kv_label: String,
+    pub mtp_draft: Option<i32>,
+    /// Main layers on the GPU, of `n_layers`.
+    pub gpu_layers: u32,
+    pub n_layers: u32,
+    pub gpu_weights: u64,
+    pub gpu_kv: u64,
+    pub gpu_state: u64,
+    pub gpu_compute: u64,
+    /// CUDA/Vulkan context, cuBLAS workspace and similar fixed costs.
+    pub gpu_runtime: u64,
+    pub host_weights: u64,
+    /// KV / state / compute that stay in host memory.
+    pub host_other: u64,
+    /// Host weights are memory-mapped from the file (the OS can page them out).
+    pub host_mapped: bool,
+    /// Free memory on the GPUs llama.cpp will use, and their names.
+    pub gpu_free: Option<u64>,
+    pub gpu_names: Vec<String>,
+    pub host_available: u64,
+}
+
+impl MemoryEstimate {
+    pub fn gpu_total(&self) -> u64 {
+        self.gpu_weights + self.gpu_kv + self.gpu_state + self.gpu_compute + self.gpu_runtime
+    }
+    pub fn host_total(&self) -> u64 {
+        self.host_weights + self.host_other
+    }
+}
+
+/// Fixed GPU cost of a llama.cpp process (driver context, cuBLAS workspace, ...).
+const GPU_RUNTIME_BYTES: u64 = 350 << 20;
+
+/// Estimate memory for `spec` under `cfg`, the same placement rules llama.cpp uses:
+/// the token embedding stays on the host, the last `--n-gpu-layers` blocks and (when
+/// every block is offloaded) the output head go to the GPU, `--cpu-moe` /
+/// `--cpu-tensor` matches stay on the host.
+pub fn estimate_memory(spec: &ModelSpec, cfg: &LlamaConfig) -> Result<MemoryEstimate> {
+    let layout = crate::gguf_meta::layout(&spec.base_path)
+        .with_context(|| format!("cannot read {}", spec.base_path.display()))?;
+    let a = &cfg.args;
+    let n_layer = layout.n_layer;
+    let nextn = layout.nextn_predict_layers.min(n_layer);
+    let n_main = n_layer - nextn;
+    let mtp = cfg
+        .mtp
+        .filter(|_| nextn > 0 && spec.lora_path.is_none())
+        .map(|m| m.n_max);
+
+    let n_ctx_train = crate::gguf_meta::info(&spec.base_path)
+        .and_then(|i| i.context_length)
+        .unwrap_or(u64::from(u32::MAX));
+    let n_ctx = (spec.ctx_len as u64)
+        .min(n_ctx_train)
+        .max(512)
+        .min(u64::from(u32::MAX)) as u32;
+    let n_batch = a.batch_size.unwrap_or(MAX_BATCH).clamp(MIN_BATCH, n_ctx);
+    let n_ubatch = u64::from(a.ubatch_size.unwrap_or(512).clamp(1, n_batch));
+
+    let ngl = cfg.n_gpu_layers.min(n_main + 1);
+    let first_gpu_layer = n_main.saturating_sub(ngl);
+    let all_on_gpu = ngl > n_main;
+
+    let mut cpu_patterns: Vec<regex::Regex> = Vec::new();
+    match cfg.moe {
+        MoeOffload::All => cpu_patterns.push(regex::Regex::new(r"\.ffn_(up|down|gate)_(ch|)exps")?),
+        MoeOffload::FirstLayers(n) => {
+            for i in 0..n {
+                cpu_patterns.push(regex::Regex::new(&format!(
+                    r"blk\.{i}\.ffn_(up|down|gate)_(ch|)exps"
+                ))?);
+            }
+        }
+        MoeOffload::None => {}
+    }
+    for p in &a.cpu_tensor {
+        cpu_patterns.push(regex::Regex::new(p).with_context(|| format!("--cpu-tensor {p}"))?);
+    }
+
+    let mut est = MemoryEstimate {
+        n_ctx,
+        mtp_draft: mtp,
+        gpu_layers: ngl.min(n_main),
+        n_layers: n_main,
+        host_mapped: !a.no_mmap,
+        ..Default::default()
+    };
+    for (name, bytes) in &layout.tensors {
+        let block = name
+            .strip_prefix("blk.")
+            .and_then(|r| r.split('.').next())
+            .and_then(|n| n.parse::<u32>().ok());
+        let on_gpu = match block {
+            Some(b) if b >= n_main => {
+                if mtp.is_none() {
+                    continue; // NextN tensors are only loaded for MTP
+                }
+                all_on_gpu
+            }
+            Some(b) => b >= first_gpu_layer && ngl > 0,
+            None => all_on_gpu && !name.starts_with("token_embd"),
+        };
+        if on_gpu && !cpu_patterns.iter().any(|re| re.is_match(name)) {
+            est.gpu_weights += bytes;
+        } else {
+            est.host_weights += bytes;
+        }
+    }
+
+    // KV cache for the attention layers (+ the MTP draft context's NextN layers).
+    let (bk, bv) = match cfg.kv {
+        Some((k, v)) => (kv_elem_bytes(k), kv_elem_bytes(v)),
+        None => (2.0, 2.0),
+    };
+    est.kv_label = match cfg.kv {
+        Some((k, v)) if k == v => format!("{k:?}"),
+        Some((k, v)) => format!("{k:?}/{v:?}"),
+        None => "F16".into(),
+    };
+    let kv_bytes = |range: std::ops::Range<usize>| {
+        let (k, v) = layout.kv_per_token(range);
+        ((k as f64 * bk + v as f64 * bv) * f64::from(n_ctx)) as u64
+    };
+    // Each layer's KV and recurrent state live on the device that runs the layer.
+    let split = first_gpu_layer as usize;
+    let mtp_kv = if mtp.is_some() {
+        kv_bytes(n_main as usize..n_layer as usize)
+    } else {
+        0
+    };
+    let kv_host = kv_bytes(0..split);
+    let kv_gpu = kv_bytes(split..n_main as usize) + mtp_kv;
+    // Recurrent state: one per sequence plus the MTP rollback snapshots.
+    let state = layout.recurrent_state_bytes() * (1 + mtp.unwrap_or(0) as u64);
+    let state_gpu = state * u64::from(n_main - first_gpu_layer) / u64::from(n_main.max(1));
+    let state_host = state - state_gpu;
+    // Compute buffers are dominated by n_ubatch rows of logits (the MTP draft context
+    // reserves a second set) plus activations.
+    let logits = layout.vocab_size * n_ubatch * 4;
+    let activations = layout.n_embd * n_ubatch * 4 * 6;
+    let compute = logits + activations + if mtp.is_some() { 2 * logits } else { 0 };
+
+    if cfg.n_gpu_layers == 0 {
+        est.host_other = kv_host + kv_gpu + state + compute;
+    } else {
+        if a.no_kv_offload {
+            est.host_other += kv_host + kv_gpu + state;
+        } else {
+            est.gpu_kv = kv_gpu;
+            est.gpu_state = state_gpu;
+            est.host_other += kv_host + state_host;
+        }
+        est.gpu_compute = compute;
+        est.gpu_runtime = GPU_RUNTIME_BYTES;
+    }
+
+    // What is free right now on the devices llama.cpp would use.
+    if cfg.n_gpu_layers > 0 {
+        if let Ok(devices) = devices() {
+            let gpus: Vec<_> = devices
+                .into_iter()
+                .filter(|d| {
+                    matches!(
+                        d.device_type,
+                        llama_cpp_2::LlamaBackendDeviceType::Gpu
+                            | llama_cpp_2::LlamaBackendDeviceType::IntegratedGpu
+                    )
+                })
+                .filter(|d| a.devices.is_empty() || a.devices.contains(&d.index))
+                .collect();
+            if !gpus.is_empty() {
+                est.gpu_free = Some(gpus.iter().map(|d| d.memory_free as u64).sum());
+                est.gpu_names = gpus.iter().map(|d| d.name.clone()).collect();
+            }
+        }
+    }
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    est.host_available = sys.available_memory();
+    Ok(est)
+}
+
 /// How many models stay loaded at once (`SHIMMY_MAX_LOADED_MODELS`, default 1).
 /// Every resident model holds its weights in VRAM, so switching models evicts the
 /// least recently used one *before* loading the next.

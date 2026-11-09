@@ -54,7 +54,15 @@ Run `shimmy --help` for the commands and `shimmy <command> --help` for their
 options. Options are grouped by where they apply:
 
 - **Global options** (every command, before or after it): `--model-dirs`.
-- **Server** (`serve` only): `--bind`, `--model-path`, `--lazy-load`.
+- **Server** (`serve` only): `--bind`, `--model-path`, `--lazy-load`, `--dry-run`.
+
+With `--model-path`, `serve` prints a memory estimate (weights, KV cache,
+recurrent state, compute buffers) against the free VRAM and RAM, in red when it
+will not fit; `--dry-run` stops right after it. If a shimmy already answers on the
+address `serve` would use (`auto` means 127.0.0.1:11435), no second server is
+started: without `--model-path` it says so and exits, with `--model-path` it asks
+the running one to load the model (`POST /api/models/load {"path": ...}`) and
+exits. A different `--bind` port starts a separate instance.
 - **Engine** (commands that load a model: `serve`, `probe`, `bench`,
   `generate`): `--gpu-backend`, `--ctx`, `--kv-quant`.
 - **llama.cpp: model loading**: `--n-gpu-layers`/`--ngl`, `--main-gpu`,

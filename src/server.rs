@@ -112,6 +112,7 @@ pub fn router(state: Arc<AppState>, security: crate::security::ApiSecurity) -> R
         .route("/api/generate", post(api::generate))
         .route("/api/models", get(api::list_models))
         .route("/api/models/discover", post(api::discover_models))
+        .route("/api/models/load", post(api::load_model_path))
         .route("/api/models/:name/load", post(api::load_model))
         .route("/api/models/:name/unload", post(api::unload_model))
         .route("/api/models/:name/status", get(api::model_status))

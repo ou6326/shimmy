@@ -159,8 +159,13 @@ mod tests {
         allocator.release_port(port);
     }
 
+    /// `auto` reads SHIMMY_BIND_ADDRESS, which `test_resolve_bind_address_env_var`
+    /// sets; serialise the two so a parallel run cannot see the other's value.
+    static BIND_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn test_resolve_bind_address_auto() {
+        let _env = BIND_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let allocator = PortAllocator::new();
 
         // Test auto resolution - should return 127.0.0.1 with some port
@@ -202,6 +207,7 @@ mod tests {
 
     #[test]
     fn test_resolve_bind_address_env_var() {
+        let _env = BIND_ENV.lock().unwrap_or_else(|e| e.into_inner());
         let allocator = PortAllocator::new();
 
         // Set environment variable

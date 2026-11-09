@@ -9,6 +9,7 @@ mod cache;
 mod cli;
 mod engine;
 mod gguf_meta;
+mod instance;
 mod invariant_ppt;
 mod model_registry;
 mod observability;
@@ -92,6 +93,98 @@ fn validate_runtime_version() {
     }
 }
 
+fn gib(bytes: u64) -> String {
+    format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64)
+}
+
+/// Print the projected memory use of the --model-path model; anything that will not
+/// fit is printed in bold red (bold yellow when it is close).
+fn print_estimate(est: &engine::llama::MemoryEstimate, ansi: bool) {
+    let paint = |code: &str, text: String| {
+        if ansi {
+            format!("\x1b[{code}m{text}\x1b[0m")
+        } else {
+            text
+        }
+    };
+    let mut setup = vec![format!("ctx {}", est.n_ctx), format!("KV {}", est.kv_label)];
+    if let Some(n) = est.mtp_draft {
+        setup.push(format!("MTP {n}"));
+    }
+    setup.push(format!("{}/{} layers on GPU", est.gpu_layers, est.n_layers));
+    println!("📐 Memory estimate ({}):", setup.join(", "));
+
+    let mut problems = Vec::new();
+    if est.gpu_total() > 0 {
+        let parts = format!(
+            "weights {} + KV {} + state {} + compute {} + runtime {}",
+            gib(est.gpu_weights),
+            gib(est.gpu_kv),
+            gib(est.gpu_state),
+            gib(est.gpu_compute),
+            gib(est.gpu_runtime)
+        );
+        match est.gpu_free {
+            Some(free) => {
+                let line = format!(
+                    "   GPU: ~{} ({parts}), {} free on {}",
+                    gib(est.gpu_total()),
+                    gib(free),
+                    est.gpu_names.join(" + ")
+                );
+                if est.gpu_total() > free {
+                    println!("{}", paint("1;31", line));
+                    problems.push(format!(
+                        "VRAM: needs ~{} but only {} is free",
+                        gib(est.gpu_total()),
+                        gib(free)
+                    ));
+                } else if est.gpu_total() as f64 > free as f64 * 0.9 {
+                    println!("{}", paint("1;33", format!("{line} (tight)")));
+                } else {
+                    println!("{line}");
+                }
+            }
+            None => println!("   GPU: ~{} ({parts})", gib(est.gpu_total())),
+        }
+    }
+    let host_note = if est.host_mapped && est.host_other == 0 {
+        " (memory-mapped)"
+    } else {
+        ""
+    };
+    let line = format!(
+        "   RAM: ~{}{host_note}, {} available",
+        gib(est.host_total()),
+        gib(est.host_available)
+    );
+    if est.host_total() > est.host_available {
+        println!("{}", paint("1;31", line));
+        problems.push(format!(
+            "RAM: needs ~{} but only {} is available",
+            gib(est.host_total()),
+            gib(est.host_available)
+        ));
+    } else {
+        println!("{line}");
+    }
+    if !problems.is_empty() {
+        println!(
+            "{}",
+            paint(
+                "1;37;41",
+                format!(
+                    " ⛔ This model will likely not fit with the current settings — {} ",
+                    problems.join("; ")
+                )
+            )
+        );
+        println!(
+            "   Try a smaller --ctx, --kv-quant q8_0 / q4_0, --mtp off, fewer --n-gpu-layers or --cpu-moe."
+        );
+    }
+}
+
 /// Load a registered model into the engine's cache, exiting if it cannot load.
 async fn preload_model(state: &AppState, name: &str) {
     let Some(spec) = state.registry.to_spec(name) else {
@@ -171,7 +264,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Choose the execution engine once at startup.
     let engine: Box<dyn engine::InferenceEngine> =
-        Box::new(engine::llama::LlamaEngine::new(llama_cfg));
+        Box::new(engine::llama::LlamaEngine::new(llama_cfg.clone()));
 
     // Handle model-path registration for serve command
     let mut direct_model = None;
@@ -216,7 +309,96 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(state);
 
     match cli.cmd {
-        cli::Command::Serve { ref bind, .. } => {
+        cli::Command::Serve {
+            ref bind, dry_run, ..
+        } => {
+            println!("🎯 Shimmy v{}", env!("CARGO_PKG_VERSION"));
+            println!(
+                "🦙 Backend: llama.cpp ({}), KV cache: {}, MTP: {}",
+                engine::llama::compiled_backend(),
+                eng.kv_quant,
+                eng.llama.mtp.as_deref().unwrap_or("auto")
+            );
+            let available_models = state.registry.list_all_available();
+            if available_models.is_empty() {
+                eprintln!("❌ No models available. Please:");
+                eprintln!("   • Pass --model-path, or set SHIMMY_BASE_GGUF, or");
+                eprintln!("   • Place .gguf files in ./models/ or a known model folder");
+                std::process::exit(1);
+            }
+            println!("📦 Models: {} available", available_models.len());
+
+            let direct_spec = direct_model
+                .as_deref()
+                .and_then(|name| state.registry.to_spec(name));
+            if let Some(spec) = &direct_spec {
+                match engine::llama::estimate_memory(spec, &llama_cfg) {
+                    // Colour whenever stdout is a terminal (Windows Terminal and VS Code
+                    // set no TERM but render ANSI), unless NO_COLOR is set.
+                    Ok(est) => print_estimate(
+                        &est,
+                        std::env::var_os("NO_COLOR").is_none()
+                            && std::io::IsTerminal::is_terminal(&std::io::stdout()),
+                    ),
+                    Err(e) => eprintln!("⚠️  Memory estimate unavailable: {e:#}"),
+                }
+            }
+
+            // A shimmy already on the address we would use: reuse it rather than
+            // starting a second server (and loading a second copy of a model).
+            let target: Option<std::net::SocketAddr> = if bind == "auto" {
+                std::env::var("SHIMMY_BIND_ADDRESS")
+                    .ok()
+                    .and_then(|a| a.parse().ok())
+                    .or_else(|| Some(([127, 0, 0, 1], 11435).into()))
+            } else {
+                bind.parse().ok()
+            };
+            if let Some(target) = target {
+                if let instance::Listener::Shimmy { version } = instance::probe(target).await {
+                    let url = format!("http://{}", instance::reachable(target));
+                    match &direct_spec {
+                        None => {
+                            println!(
+                                "ℹ️  shimmy v{version} is already running at {url} — nothing to start."
+                            );
+                            println!(
+                                "   Use it there, or pass --bind with another port for a second instance."
+                            );
+                        }
+                        Some(_) if dry_run => println!(
+                            "🧪 Dry run: shimmy v{version} is running at {url}; it would be asked to load the model."
+                        ),
+                        Some(spec) => {
+                            let question = format!(
+                                "shimmy v{version} is already running at {url}. Load {} there?",
+                                spec.name
+                            );
+                            if !instance::confirm(&question, true) {
+                                println!("Nothing started.");
+                                return Ok(());
+                            }
+                            println!("⏳ Handing {} to the running instance…", spec.name);
+                            match instance::hand_over(target, &spec.base_path).await {
+                                Ok((name, load_ms)) => {
+                                    let took = load_ms
+                                        .map(|ms| format!(" in {:.1}s", ms as f64 / 1000.0))
+                                        .unwrap_or_default();
+                                    println!(
+                                        "✅ Loaded{took} by the running instance as model \"{name}\" — {url}/"
+                                    );
+                                }
+                                Err(e) => {
+                                    eprintln!("❌ The running instance could not load it: {e:#}");
+                                    std::process::exit(1);
+                                }
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+            }
+
             // Use smart bind address resolution instead of direct parsing
             let addr = port_manager::GLOBAL_PORT_ALLOCATOR
                 .resolve_bind_address(bind)
@@ -231,30 +413,12 @@ async fn main() -> anyhow::Result<()> {
                     eprintln!("🔧 Environment variable: SHIMMY_BIND_ADDRESS=127.0.0.1:11435");
                     std::process::exit(1);
                 });
-
-            // Print startup diagnostics before server starts
-            println!("🎯 Shimmy v{}", env!("CARGO_PKG_VERSION"));
-            {
-                println!(
-                    "🦙 Backend: llama.cpp ({}), KV cache: {}, MTP: {}",
-                    engine::llama::compiled_backend(),
-                    eng.kv_quant,
-                    eng.llama.mtp.as_deref().unwrap_or("auto")
-                );
+            // With a scheme, terminals and VS Code turn the address into a link.
+            let url = format!("http://{}", instance::reachable(addr));
+            if dry_run {
+                println!("🧪 Dry run: would listen on {url}; exiting without loading.");
+                return Ok(());
             }
-            // With a scheme, terminals and VS Code turn the address into a link. A
-            // wildcard bind (0.0.0.0 / ::) is not browsable; show loopback instead.
-            let url = {
-                let mut shown = addr;
-                if shown.ip().is_unspecified() {
-                    shown.set_ip(if shown.is_ipv4() {
-                        std::net::Ipv4Addr::LOCALHOST.into()
-                    } else {
-                        std::net::Ipv6Addr::LOCALHOST.into()
-                    });
-                }
-                format!("http://{shown}")
-            };
             println!("🚀 Starting server on {url}");
 
             // Load the --model-path weights now so the first request doesn't wait.
@@ -269,17 +433,6 @@ async fn main() -> anyhow::Result<()> {
                 preload_model(&state, name).await;
             }
 
-            let available_models = state.registry.list_all_available();
-            if available_models.is_empty() {
-                eprintln!("❌ No models available. Please:");
-                eprintln!("   • Set SHIMMY_BASE_GGUF environment variable, or");
-                eprintln!("   • Place .gguf files in ./models/ directory, or");
-                eprintln!("   • Place .gguf files in ~/.cache/huggingface/hub/");
-                std::process::exit(1);
-            }
-
-            // Show final model count and ready message
-            println!("📦 Models: {} available", available_models.len());
             println!("✅ Ready to serve requests");
             println!("   • Chat UI: {url}/");
             println!("   • POST /api/generate (streaming + non-streaming)");

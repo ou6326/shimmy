@@ -43,6 +43,9 @@ pub enum Command {
         /// Load the --model-path weights on the first request instead of at startup
         #[arg(long, env = "SHIMMY_LAZY_LOAD", help_heading = "Server")]
         lazy_load: bool,
+        /// Check models and the memory estimate, then exit before starting the server
+        #[arg(long, help_heading = "Server")]
+        dry_run: bool,
         #[command(flatten)]
         engine: EngineArgs,
     },

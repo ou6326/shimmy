@@ -16,6 +16,7 @@ const OPENAPI_JSON_TEMPLATE: &str = r##"
     "/diag": {"get": {"summary": "Diagnostics", "responses": {"200": {"description": "Diagnostic information."}}}},
     "/api/generate": {"post": {"summary": "Generate text", "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GenerateRequest"}}}}, "responses": {"200": {"description": "Generated text or an SSE stream."}}}},
     "/api/models": {"get": {"summary": "List native models", "responses": {"200": {"description": "Available models."}}}},
+    "/api/models/load": {"post": {"summary": "Load a GGUF by path (registers it if unknown)", "responses": {"200": {"description": "Model load result."}}}},
     "/api/models/discover": {"post": {"summary": "Rediscover models", "responses": {"200": {"description": "Discovery result."}}}},
     "/api/models/{name}/load": {"post": {"summary": "Load a model", "parameters": [{"$ref": "#/components/parameters/ModelName"}], "responses": {"200": {"description": "Model load result."}}}},
     "/api/models/{name}/unload": {"post": {"summary": "Unload a model", "parameters": [{"$ref": "#/components/parameters/ModelName"}], "responses": {"200": {"description": "Model unload result."}}}},
