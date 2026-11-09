@@ -111,39 +111,6 @@ async fn preload_model(state: &AppState, name: &str) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EngineKind {
-    Llama,
-    Adapter,
-}
-
-/// Resolve `--engine` (auto | llama) and `--legacy` against the features compiled
-/// into this binary.
-fn selected_engine(_requested: &str, legacy: bool) -> EngineKind {
-    if legacy || !cfg!(feature = "llama") {
-        EngineKind::Adapter
-    } else {
-        EngineKind::Llama
-    }
-}
-
-/// Construct the inference engine based on CLI flags and compiled feature set.
-/// Centralises engine construction so that the serve path and the normal startup
-/// path use identical logic rather than duplicating the cfg-gated blocks.
-fn build_engine(
-    kind: EngineKind,
-    gpu_backend: Option<&str>,
-    #[cfg(feature = "llama")] llama: engine::llama::LlamaConfig,
-) -> Box<dyn engine::InferenceEngine> {
-    match kind {
-        #[cfg(feature = "llama")]
-        EngineKind::Llama => Box::new(engine::llama::LlamaEngine::new(llama)),
-        _ => Box::new(engine::adapter::InferenceEngineAdapter::new_with_backend(
-            gpu_backend,
-        )),
-    }
-}
-
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Version validation - prevents Issue #63 distribution of broken binaries
@@ -171,7 +138,6 @@ async fn main() -> anyhow::Result<()> {
     // Engine options come with the commands that load a model; the others still
     // build an engine (with defaults) for the registry.
     let eng = cli.cmd.engine_args().cloned().unwrap_or_default();
-    #[cfg(feature = "llama")]
     let llama_cfg = engine::llama::LlamaConfig::from_args(&eng).unwrap_or_else(|e| {
         eprintln!("❌ {e:#}");
         std::process::exit(2);
@@ -204,13 +170,8 @@ async fn main() -> anyhow::Result<()> {
     }
 
     // Choose the execution engine once at startup.
-    let engine_kind = selected_engine(&eng.engine, eng.legacy);
-    let engine: Box<dyn engine::InferenceEngine> = build_engine(
-        engine_kind,
-        eng.gpu_backend.as_deref(),
-        #[cfg(feature = "llama")]
-        llama_cfg,
-    );
+    let engine: Box<dyn engine::InferenceEngine> =
+        Box::new(engine::llama::LlamaEngine::new(llama_cfg));
 
     // Handle model-path registration for serve command
     let mut direct_model = None;
@@ -273,8 +234,7 @@ async fn main() -> anyhow::Result<()> {
 
             // Print startup diagnostics before server starts
             println!("🎯 Shimmy v{}", env!("CARGO_PKG_VERSION"));
-            #[cfg(feature = "llama")]
-            if engine_kind == EngineKind::Llama {
+            {
                 println!(
                     "🦙 Backend: llama.cpp ({}), KV cache: {}, MTP: {}",
                     engine::llama::compiled_backend(),
@@ -306,9 +266,7 @@ async fn main() -> anyhow::Result<()> {
                 },
             ) = (&direct_model, &cli.cmd)
             {
-                if engine_kind == EngineKind::Llama {
-                    preload_model(&state, name).await;
-                }
+                preload_model(&state, name).await;
             }
 
             let available_models = state.registry.list_all_available();
@@ -515,9 +473,7 @@ async fn main() -> anyhow::Result<()> {
         cli::Command::GpuInfo => {
             println!("🖥️  GPU Backend Information");
             println!();
-            println!("🎛️  Selected engine: {:?}", engine_kind);
 
-            #[cfg(feature = "llama")]
             {
                 println!(
                     "🦙 llama.cpp Engine: ✅ Enabled (backend: {})",
@@ -545,7 +501,6 @@ async fn main() -> anyhow::Result<()> {
                     Err(e) => println!("   Devices: unavailable ({e})"),
                 }
             }
-
         }
         cli::Command::Init {
             template,
@@ -624,8 +579,7 @@ mod tests {
         });
 
         // Test engine creation (line 42)
-        let engine: Box<dyn engine::InferenceEngine> =
-            Box::new(engine::adapter::InferenceEngineAdapter::new());
+        let engine: Box<dyn engine::InferenceEngine> = Box::new(engine::NullEngine);
 
         // Test state creation (lines 43-44)
         let state = AppState::new(engine, reg);
@@ -906,12 +860,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_state_initialization() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         // Test state creation paths
         let registry = Registry::with_discovery();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = std::sync::Arc::new(crate::AppState::new(engine, registry));
 
         // Validate state is properly created
@@ -925,10 +878,7 @@ mod tests {
         // Test enhanced state creation for serve command (lines 53-58)
         let registry = model_registry::Registry::with_discovery();
 
-        let mut enhanced_state = AppState::new(
-            Box::new(engine::adapter::InferenceEngineAdapter::new()),
-            registry.clone(),
-        );
+        let mut enhanced_state = AppState::new(Box::new(engine::NullEngine), registry.clone());
 
         // Test auto-registration call (line 57)
         enhanced_state.registry.auto_register_discovered();
@@ -1011,10 +961,9 @@ mod tests {
 
     #[test]
     fn test_app_state_creation() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
-        let engine: Box<dyn engine::InferenceEngine> = Box::new(InferenceEngineAdapter::new());
+        let engine: Box<dyn engine::InferenceEngine> = Box::new(crate::engine::NullEngine);
         let registry = Registry::with_discovery();
         let _state = AppState::new(engine, registry);
 
@@ -1052,8 +1001,7 @@ mod tests {
             n_threads: None,
         });
 
-        let engine: Box<dyn engine::InferenceEngine> =
-            Box::new(engine::adapter::InferenceEngineAdapter::new());
+        let engine: Box<dyn engine::InferenceEngine> = Box::new(engine::NullEngine);
         let state = AppState::new(engine, reg);
         let state = Arc::new(state);
 
@@ -1070,10 +1018,8 @@ mod tests {
 
         if manual_count <= 1 {
             // Simulate enhanced state creation (lines 53-58)
-            let mut enhanced_state = AppState::new(
-                Box::new(engine::adapter::InferenceEngineAdapter::new()),
-                state.registry.clone(),
-            );
+            let mut enhanced_state =
+                AppState::new(Box::new(engine::NullEngine), state.registry.clone());
             enhanced_state.registry.auto_register_discovered();
             let enhanced_state_arc = Arc::new(enhanced_state);
 
@@ -1120,10 +1066,7 @@ mod tests {
             n_threads: None,
         });
         let _engine = MockEngine;
-        let state = Arc::new(AppState::new(
-            Box::new(engine::adapter::InferenceEngineAdapter::new()),
-            reg,
-        ));
+        let state = Arc::new(AppState::new(Box::new(engine::NullEngine), reg));
 
         // Test List command branch (lines 86-121)
         {
@@ -1434,10 +1377,8 @@ mod tests {
         // This should be <= 1 and trigger enhanced state creation
         if manual_count <= 1 {
             // Simulate enhanced state logic (lines 53-58)
-            let mut enhanced_state = AppState::new(
-                Box::new(engine::adapter::InferenceEngineAdapter::new()),
-                empty_registry.clone(),
-            );
+            let mut enhanced_state =
+                AppState::new(Box::new(engine::NullEngine), empty_registry.clone());
 
             // Test auto-register call
             enhanced_state.registry.auto_register_discovered();
@@ -1712,11 +1653,4 @@ mod tests {
             }
         }
     }
-
-
-
-
-
-
-
 }

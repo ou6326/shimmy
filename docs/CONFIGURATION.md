@@ -56,7 +56,7 @@ options. Options are grouped by where they apply:
 - **Global options** (every command, before or after it): `--model-dirs`.
 - **Server** (`serve` only): `--bind`, `--model-path`, `--lazy-load`.
 - **Engine** (commands that load a model: `serve`, `probe`, `bench`,
-  `generate`): `--engine`, `--legacy`, `--gpu-backend`, `--ctx`, `--kv-quant`.
+  `generate`): `--gpu-backend`, `--ctx`, `--kv-quant`.
 - **llama.cpp: model loading**: `--n-gpu-layers`/`--ngl`, `--main-gpu`,
   `--split-mode`, `--tensor-split`, `--devices`, `--cpu-moe`, `--n-cpu-moe`,
   `--cpu-tensor`, `--no-mmap`, `--mlock`.
@@ -130,7 +130,7 @@ mapped file still shows up in the process working set (the OS can reclaim it);
 ### GPU Support
 
 The GPU backend is chosen when building: `--features llama-cuda`,
-`llama-vulkan`, `llama-metal` or `llama-opencl` (plain `llama` runs on the CPU).
+`llama-vulkan`, `llama-metal` or `llama-opencl` (no feature: CPU only).
 On Windows, `scripts/build-cuda.bat` builds the CUDA variant.
 
 `shimmy gpu-info` shows the compiled backend and the devices llama.cpp sees, with

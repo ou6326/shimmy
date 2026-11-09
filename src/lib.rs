@@ -19,7 +19,6 @@ pub mod openai_compat;
 pub mod openapi;
 pub mod port_manager;
 pub mod prompt_render;
-pub mod safetensors_adapter;
 pub mod security;
 pub mod server;
 pub mod templates;

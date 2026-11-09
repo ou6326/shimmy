@@ -21,16 +21,15 @@ include = [
 ]
 
 [features]
-default = ["llama"]
+default = []
 # CI-safe build — no GPU hardware required
 fast = []
 coverage = []
-# llama.cpp engine (upstream llama-cpp-2 bindings); GPU backends are build-time choices
-llama = ["dep:llama-cpp-2"]
-llama-cuda = ["llama", "llama-cpp-2/cuda"]
-llama-vulkan = ["llama", "llama-cpp-2/vulkan"]
-llama-opencl = ["llama", "llama-cpp-2/opencl"]
-llama-metal = ["llama", "llama-cpp-2/metal"]
+# GPU backend for llama.cpp, chosen at build time (none = CPU)
+llama-cuda = ["llama-cpp-2/cuda"]
+llama-vulkan = ["llama-cpp-2/vulkan"]
+llama-opencl = ["llama-cpp-2/opencl"]
+llama-metal = ["llama-cpp-2/metal"]
 
 [dependencies]
 anyhow = "1"
@@ -67,7 +66,7 @@ reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], defau
 
 
 # llama.cpp bindings (upstream utilityai/llama-cpp-rs; MoE CPU offload is built in)
-llama-cpp-2 = { version = "0.1.161", optional = true }
+llama-cpp-2 = "0.1.161"
 
 # Read persisted OLLAMA_MODELS from the registry for Ollama model discovery
 [target.'cfg(windows)'.dependencies]

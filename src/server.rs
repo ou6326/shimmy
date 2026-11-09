@@ -85,7 +85,7 @@ async fn metrics_endpoint(State(state): State<Arc<AppState>>) -> Json<Value> {
             "memory_available_mb": memory_info.avail / 1024
         },
         "features": {
-            "llama": cfg!(feature = "llama")
+            "backend": crate::engine::llama::compiled_backend()
         },
         "endpoints": [
             "/health",
@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn test_app_state_creation() {
         let registry = Registry::default();
-        let engine = Box::new(crate::engine::adapter::InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Test that state is created successfully
@@ -250,12 +250,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_run_function_creation() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(crate::AppState::new(engine, registry));
 
         // Test that run function can be called (would bind to address)
@@ -266,12 +265,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_run_function_tcp_binding() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(crate::AppState::new(engine, registry));
 
         // Test that run function exercises TcpListener::bind line (line 6)
@@ -284,12 +282,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_router_construction_with_all_routes() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
         use axum::routing::{get, post};
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(crate::AppState::new(engine, registry));
 
         // Test that we can construct a router with similar routes as the run function
@@ -305,13 +302,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_run_function_router_and_serve_setup() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         // Use ephemeral port to avoid conflicts
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(crate::AppState::new(engine, registry));
 
         // Create a future that will exercise the run function
@@ -331,12 +327,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_run_function_complete_flow() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(crate::AppState::new(engine, registry));
 
         // Spawn the server in a background task
@@ -358,13 +353,12 @@ mod tests {
 
     #[tokio::test]
     async fn test_run_function_direct_call_coverage() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         // This test directly calls the run function to ensure all lines are covered
         let addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(crate::AppState::new(engine, registry));
 
         // Start the function and let it bind
@@ -418,11 +412,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_metrics_endpoint_gpu_fields() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(crate::AppState::new(engine, registry));
 
         let response = metrics_endpoint(State(state)).await;

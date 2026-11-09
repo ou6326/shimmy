@@ -522,11 +522,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_generate_handler_execution() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let request = GenerateRequest {
@@ -550,11 +549,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_list_models_handler_execution() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Exercise list_models handler code path
@@ -618,11 +616,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_discover_models_handler_execution() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Exercise discover_models handler code path
@@ -632,12 +629,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_load_model_handler_execution() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
         use axum::extract::Path;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Exercise load_model handler (lines 210-218)
@@ -647,12 +643,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_unload_model_handler_execution() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
         use axum::extract::Path;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Exercise unload_model handler (lines 220-227)
@@ -662,12 +657,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_model_status_handler_execution() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
         use axum::extract::Path;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Exercise model_status handler (lines 229-236)
@@ -677,11 +671,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_list_tools_handler_execution() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Exercise list_tools handler (lines 239-243)
@@ -691,12 +684,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_execute_tool_handler_execution() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
         use axum::extract::Path;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let arguments = serde_json::json!({"test": "value"});
@@ -709,11 +701,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_execute_workflow_handler_execution() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let request = serde_json::json!({"workflow": "test"});
@@ -725,7 +716,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_generate_handler_streaming() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::{ModelEntry, Registry};
 
         let mut registry = Registry::default();
@@ -738,7 +728,7 @@ mod tests {
             n_threads: None,
         });
 
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let request = GenerateRequest {
@@ -762,7 +752,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_generate_handler_with_messages() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::{ModelEntry, Registry};
 
         let mut registry = Registry::default();
@@ -775,7 +764,7 @@ mod tests {
             n_threads: None,
         });
 
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let request = GenerateRequest {
@@ -866,7 +855,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_ws_generate_handler() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::{ModelEntry, Registry};
         use axum::extract::ws::WebSocketUpgrade;
 
@@ -880,7 +868,7 @@ mod tests {
             n_threads: None,
         });
 
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let _state = Arc::new(AppState::new(engine, registry));
 
         // We can't easily test the WebSocket upgrade without a real WebSocket connection,
@@ -946,7 +934,6 @@ mod tests {
 
     #[tokio::test]
     async fn test_list_models_with_discovered_models() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::{ModelEntry, Registry};
 
         let mut registry = Registry::default();
@@ -963,7 +950,7 @@ mod tests {
 
         // The registry might have discovered models too
         // Exercise both paths in list_models handler (lines 155-175)
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let _response = list_models(State(state)).await;
@@ -1055,11 +1042,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_discover_models_success_path() {
-        use crate::engine::adapter::InferenceEngineAdapter;
         use crate::model_registry::Registry;
 
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Exercise discover_models handler success path (lines 187-200)

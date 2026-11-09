@@ -1,6 +1,6 @@
 use axum::{extract::State, routing::get, Json, Router};
 use shimmy::openai_compat::{self, ChatCompletionRequest};
-use shimmy::{engine::adapter::InferenceEngineAdapter, model_registry::Registry, AppState};
+use shimmy::{engine::NullEngine, model_registry::Registry, AppState};
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -14,7 +14,7 @@ fn test_state() -> Arc<AppState> {
         ctx_len: Some(4096),
         n_threads: None,
     });
-    let engine = Box::new(InferenceEngineAdapter::new());
+    let engine = Box::new(NullEngine);
     Arc::new(AppState::new(engine, registry))
 }
 

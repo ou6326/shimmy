@@ -129,23 +129,9 @@ impl Command {
     }
 }
 
-/// Engine selection plus options shared by the engines.
+/// Engine options.
 #[derive(Args, Debug, Clone)]
 pub struct EngineArgs {
-    /// Inference engine: auto (llama.cpp when compiled in), llama
-    #[arg(
-        long,
-        env = "SHIMMY_ENGINE",
-        default_value = "auto",
-        value_parser = ["auto", "llama"],
-        help_heading = "Engine"
-    )]
-    pub engine: String,
-
-    /// Use the legacy SafeTensors adapter instead of llama.cpp
-    #[arg(long, help_heading = "Engine")]
-    pub legacy: bool,
-
     /// GPU backend: auto, or cpu to run on the CPU (llama.cpp: same as --n-gpu-layers 0)
     #[arg(long, value_name = "BACKEND", help_heading = "Engine")]
     pub gpu_backend: Option<String>,
@@ -175,14 +161,11 @@ pub struct EngineArgs {
 
     #[command(flatten)]
     pub llama: LlamaArgs,
-
 }
 
 impl Default for EngineArgs {
     fn default() -> Self {
         Self {
-            engine: "auto".into(),
-            legacy: false,
             gpu_backend: None,
             ctx: None,
             kv_quant: "auto".into(),

@@ -87,7 +87,7 @@ gate_2() {
         echo "🔄 Falling back to CPU-only llama build validation..."
         
         # Validate that CPU-only llama build works
-        cargo build --release --no-default-features --features llama
+        cargo build --release --no-default-features
         echo "✅ CPU-only llama build completed successfully"
         echo "📝 Note: CUDA validation skipped due to missing CUDA Toolkit"
     fi

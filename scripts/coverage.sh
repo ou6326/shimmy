@@ -41,7 +41,6 @@ cargo tarpaulin \
 
 echo "  🦙 Llama features only..."
 cargo tarpaulin \
-    --features llama \
     --out xml \
     --output-dir coverage \
     --timeout 300 \

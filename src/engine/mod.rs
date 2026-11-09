@@ -106,7 +106,18 @@ pub trait LoadedModel: Send + Sync {
     }
 }
 
-pub mod adapter;
-#[cfg(feature = "llama")]
 pub mod llama;
-pub mod safetensors_native;
+
+/// Engine for code paths and tests that never load a model: every load fails.
+#[cfg_attr(not(test), allow(dead_code))] // the binary only uses it in tests
+pub struct NullEngine;
+
+#[async_trait]
+impl InferenceEngine for NullEngine {
+    async fn load(&self, spec: &ModelSpec) -> Result<Box<dyn LoadedModel>> {
+        Err(anyhow::anyhow!(
+            "no inference engine available to load {}",
+            spec.name
+        ))
+    }
+}

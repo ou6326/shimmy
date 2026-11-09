@@ -518,7 +518,6 @@ pub async fn completions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::adapter::InferenceEngineAdapter;
     use crate::model_registry::Registry;
     use crate::AppState;
     use axum::{extract::State, Json};
@@ -527,7 +526,7 @@ mod tests {
     #[tokio::test]
     async fn test_chat_completions_handler_execution() {
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let request = ChatCompletionRequest {
@@ -553,7 +552,7 @@ mod tests {
     #[tokio::test]
     async fn test_models_handler_execution() {
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Exercise models handler code path
@@ -606,7 +605,7 @@ mod tests {
     #[tokio::test]
     async fn test_chat_completions_model_not_found() {
         let registry = Registry::default();
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let request = ChatCompletionRequest {
@@ -649,7 +648,7 @@ mod tests {
             n_threads: None,
         });
 
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let request = ChatCompletionRequest {
@@ -690,7 +689,7 @@ mod tests {
             n_threads: None,
         });
 
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let request = ChatCompletionRequest {
@@ -984,7 +983,7 @@ mod tests {
             n_threads: None,
         });
 
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Exercise models endpoint (lines 82-96)
@@ -1020,7 +1019,7 @@ mod tests {
             n_threads: None,
         });
 
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         // Test models endpoint format required by both platforms
@@ -1119,7 +1118,7 @@ mod tests {
     async fn test_error_responses_openai_format() {
         // Test that error responses match OpenAI API format expected by platforms
         let registry = Registry::default(); // Empty registry
-        let engine = Box::new(InferenceEngineAdapter::new());
+        let engine = Box::new(crate::engine::NullEngine);
         let state = Arc::new(AppState::new(engine, registry));
 
         let invalid_request = ChatCompletionRequest {

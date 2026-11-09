@@ -24,7 +24,7 @@ NC='\033[0m' # No Color
 RUN_CORE=true
 RUN_HANDLERS=true
 RUN_COMPILE=true
-FEATURES="--features llama"
+FEATURES=""
 
 for arg in "$@"; do
     case $arg in
