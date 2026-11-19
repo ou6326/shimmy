@@ -74,6 +74,12 @@ pub async fn models(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     })
 }
 
+/// OpenAI semantics: without `max_tokens` the model may write until it stops or
+/// the context window is full (the engine bounds generation by `n_ctx`).
+fn max_tokens_or_unlimited(requested: Option<usize>) -> usize {
+    requested.unwrap_or(usize::MAX)
+}
+
 pub async fn chat_completions(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ChatCompletionRequest>,
@@ -186,9 +192,7 @@ pub async fn chat_completions(
     if let Some(p) = req.top_p {
         opts.top_p = p;
     }
-    if let Some(m) = req.max_tokens {
-        opts.max_tokens = m;
-    }
+    opts.max_tokens = max_tokens_or_unlimited(req.max_tokens);
     if let Some(s) = req.stream {
         opts.stream = s;
     }
@@ -459,9 +463,7 @@ pub async fn completions(
     if let Some(p) = req.top_p {
         opts.top_p = p;
     }
-    if let Some(m) = req.max_tokens {
-        opts.max_tokens = m;
-    }
+    opts.max_tokens = max_tokens_or_unlimited(req.max_tokens);
     opts.stream = false;
 
     let fam = crate::prompt_render::family_from_spec(spec.template.as_deref(), &req.model);
@@ -1307,6 +1309,12 @@ mod tests {
     }
 
     // ── input validation ─────────────────────────────────────────────────────
+
+    #[test]
+    fn missing_max_tokens_means_no_limit() {
+        assert_eq!(max_tokens_or_unlimited(None), usize::MAX);
+        assert_eq!(max_tokens_or_unlimited(Some(64)), 64);
+    }
 
     #[test]
     fn test_max_tokens_zero_rejected() {
