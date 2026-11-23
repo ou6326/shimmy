@@ -7,9 +7,11 @@ This guide covers all configuration options for Shimmy.
 - `SHIMMY_API_KEY`: at least 16 printable ASCII characters, without spaces.
   Required for any non-loopback bind. When set, clients authenticate using
   `Authorization: Bearer <key>` or Anthropic's `x-api-key` header.
-- `SHIMMY_ALLOWED_ORIGINS`: comma-separated exact HTTP(S) browser origins.
-  Empty by default; wildcards and URL paths are rejected. Origin permission
-  does not bypass authentication.
+- `SHIMMY_ALLOWED_ORIGINS`: comma-separated exact browser origins. Accepts
+  `http(s)://host[:port]` and extension origins such as
+  `chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg` (`moz-extension://` and
+  `safari-web-extension://` work too). Empty by default; wildcards and URL
+  paths are rejected. Origin permission does not bypass authentication.
 - `GET /health` remains available to health probes. Other API, diagnostics,
   model-management and WebSocket routes require credentials when configured.
 - Use a TLS reverse proxy for remote traffic. See the

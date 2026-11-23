@@ -86,7 +86,11 @@ fn secured_router() -> axum::Router {
         state,
         shimmy::security::ApiSecurity::new(
             Some("test-credential-123456789".into()),
-            vec!["https://client.example".into()],
+            vec![
+                "https://client.example".into(),
+                "chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg".into(),
+                "Safari-Web-Extension://E2E3D9C4-5B6A-4C1D-9E8F-0A1B2C3D4E5F".into(),
+            ],
         )
         .unwrap(),
     )
@@ -262,6 +266,14 @@ async fn browser_origins_are_explicit_and_preflight_does_not_run_generation() {
     for (origin, expected) in [
         ("https://untrusted.example", 403),
         ("https://client.example", 204),
+        ("chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg", 204),
+        // Safari extension IDs are upper-case UUIDs and must match as sent.
+        (
+            "safari-web-extension://E2E3D9C4-5B6A-4C1D-9E8F-0A1B2C3D4E5F",
+            204,
+        ),
+        // A different extension ID is still rejected.
+        ("chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 403),
     ] {
         let response = secured_router()
             .oneshot(
@@ -382,6 +394,21 @@ fn external_binds_require_keys_and_origin_wildcards_are_rejected() {
         .is_ok());
     assert!(shimmy::security::ApiSecurity::new(Some("".into()), vec![]).is_err());
     assert!(shimmy::security::ApiSecurity::new(None, vec!["*".into()]).is_err());
+    assert!(shimmy::security::ApiSecurity::new(
+        None,
+        vec!["chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg/*".into()],
+    )
+    .is_err());
+    assert!(shimmy::security::ApiSecurity::new(
+        None,
+        vec!["chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg".into()],
+    )
+    .is_ok());
+    assert!(shimmy::security::ApiSecurity::new(
+        None,
+        vec!["safari-web-extension://org.example.helper".into()],
+    )
+    .is_ok());
 }
 
 #[tokio::test]

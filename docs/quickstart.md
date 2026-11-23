@@ -97,7 +97,9 @@ header. Use TLS at your reverse proxy for remote access.
 
 Browser access is disabled by default. Set `SHIMMY_ALLOWED_ORIGINS` to a
 comma-separated list of exact browser origins, for example
-`http://localhost:3000,https://chat.example.com`. Wildcards are rejected.
+`http://localhost:3000,https://chat.example.com`. Browser extensions are
+supported with their origin as the browser sends it, for example
+`chrome-extension://amkbmndfnliijdhojkpoglbnaaahippg`. Wildcards are rejected.
 Allowed browser origins still need the configured API key.
 
 For Docker Compose, export `SHIMMY_API_KEY` before

@@ -9,6 +9,46 @@ use axum::{
 use std::{net::SocketAddr, sync::Arc};
 use subtle::ConstantTimeEq;
 
+/// Browser-extension schemes whose host is opaque to [`reqwest::Url::origin`].
+const EXTENSION_SCHEMES: [&str; 3] = ["chrome-extension", "moz-extension", "safari-web-extension"];
+
+/// Canonicalizes one configured browser origin.
+///
+/// `http(s)` origins are parsed into `scheme://host[:port]`. Extension pages have
+/// an opaque host, so their scheme is matched literally and the extension ID is
+/// checked for characters that could widen the match.
+fn canonical_origin(origin: &str) -> anyhow::Result<String> {
+    let origin = origin.trim_end_matches('/');
+    for scheme in EXTENSION_SCHEMES {
+        // The scheme is case-insensitive; the ID is kept as written, because the
+        // Origin header is compared byte for byte and Safari's IDs are upper-case UUIDs.
+        let prefix_len = scheme.len() + "://".len();
+        let id = origin
+            .get(..prefix_len)
+            .filter(|p| p.eq_ignore_ascii_case(&format!("{scheme}://")))
+            .map(|_| &origin[prefix_len..]);
+        if let Some(id) = id {
+            anyhow::ensure!(
+                !id.is_empty()
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')),
+                "SHIMMY_ALLOWED_ORIGINS must contain exact extension origins, without paths or wildcards"
+            );
+            return Ok(format!("{scheme}://{id}"));
+        }
+    }
+    let url = reqwest::Url::parse(origin).map_err(|_| {
+        anyhow::anyhow!("SHIMMY_ALLOWED_ORIGINS must contain HTTP(S) or browser-extension origins")
+    })?;
+    let canonical = url.origin().ascii_serialization();
+    anyhow::ensure!(
+        matches!(url.scheme(), "http" | "https") && origin == canonical,
+        "SHIMMY_ALLOWED_ORIGINS must contain exact HTTP(S) origins, without paths or wildcards"
+    );
+    Ok(canonical)
+}
+
 /// Deliberately does not implement Debug: the API credential must not be logged.
 pub struct ApiSecurity {
     api_key: Option<String>,
@@ -25,15 +65,7 @@ impl ApiSecurity {
         }
         let mut allowed_origins = Vec::new();
         for origin in origins {
-            let url = reqwest::Url::parse(&origin).map_err(|_| {
-                anyhow::anyhow!("SHIMMY_ALLOWED_ORIGINS must contain HTTP(S) origins")
-            })?;
-            let canonical = url.origin().ascii_serialization();
-            anyhow::ensure!(
-                matches!(url.scheme(), "http" | "https")
-                    && origin.trim_end_matches('/') == canonical,
-                "SHIMMY_ALLOWED_ORIGINS must contain exact HTTP(S) origins, without paths or wildcards"
-            );
+            let canonical = canonical_origin(&origin)?;
             allowed_origins.push(HeaderValue::from_str(&canonical)?);
         }
         Ok(Self {
