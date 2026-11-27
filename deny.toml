@@ -67,14 +67,7 @@ feature-depth = 1
 #db-urls = ["https://github.com/rustsec/advisory-db"]
 # A list of advisory IDs to ignore. Note that ignored advisories will still
 # output a note when they are encountered.
-ignore = [
-    # rustls-pemfile unmaintained - transitive dependency through reqwest 0.11.x
-    # We'll update when reqwest 0.12.x is stable and all our dependencies support it
-    { id = "RUSTSEC-2025-0134", reason = "Transitive dep from reqwest 0.11.x - waiting for ecosystem to migrate to reqwest 0.12" },
-    # paste proc-macro no longer maintained - transitive through airframe -> wgpu-hal -> metal (Apple Metal backend)
-    # Not a security vulnerability; paste is stable and functional. Fix requires wgpu to update their Metal backend.
-    { id = "RUSTSEC-2024-0436", reason = "Transitive dep via airframe -> wgpu 27 -> wgpu-hal -> metal; maintenance advisory only, not a security vuln" },
-]
+ignore = []
 # If this is true, then cargo deny will use the git executable to fetch advisory database.
 # If this is false, then it uses a built-in git library.
 # Setting this to true can be helpful if you have special authentication requirements that cargo-deny does not support.
@@ -91,14 +84,10 @@ ignore = [
 allow = [
     "MIT",
     "Apache-2.0",
-    "Apache-2.0 WITH LLVM-exception",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
-    "Unicode-DFS-2016",
     "Unicode-3.0",
-    "CC0-1.0",
-    "Zlib",
     "MPL-2.0",
     "CDLA-Permissive-2.0",
 ]
@@ -233,9 +222,7 @@ unknown-git = "warn"
 # if not specified. If it is specified but empty, no registries are allowed.
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 # List of URLs for allowed Git repositories
-allow-git = [
-    "https://github.com/Michael-A-Kuykendall/llama-cpp-rs.git",
-]
+#allow-git = []
 
 [sources.allow-org]
 # github.com organizations to allow git sources for
