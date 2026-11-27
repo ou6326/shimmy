@@ -338,7 +338,7 @@ fn render_minijinja(
         Err(Error::new(ErrorKind::InvalidOperation, msg))
     });
     env.add_function("strftime_now", |fmt: String| {
-        chrono::Local::now().format(&fmt).to_string()
+        jiff::Zoned::now().strftime(&fmt).to_string()
     });
 
     let messages: Vec<serde_json::Value> = msgs
@@ -791,6 +791,21 @@ mod tests {
         let tpl = "{{ raise_exception('nope') }}";
         let err = render_minijinja(tpl, &[], "", "", None, &Default::default()).unwrap_err();
         assert!(err.contains("nope"), "{err}");
+    }
+
+    #[test]
+    fn strftime_now_supports_year_directive() {
+        let output = render_minijinja(
+            "{{ strftime_now('%Y') }}",
+            &[],
+            "",
+            "",
+            None,
+            &Default::default(),
+        )
+        .unwrap();
+        assert_eq!(output.len(), 4);
+        assert!(output.chars().all(|c| c.is_ascii_digit()));
     }
 
     /// Dev smoke test: `SHIMMY_TEMPLATE_DIR=<dir of .jinja files> cargo test

@@ -32,20 +32,20 @@ llama-opencl = ["llama-cpp-2/opencl"]
 llama-metal = ["llama-cpp-2/metal"]
 
 [dependencies]
-anyhow = "1"
+anyhow = "1.0.104"
 axum = { version = "0.7", features = ["http1", "json", "ws", "macros"] }
 async-trait = "0.1"
 bytes = "1"
-chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive", "env"] }
-futures-util = "0.3"
+futures-util = "0.3.34"
+jiff = { version = "0.2", features = ["serde"] }
 lazy_static = "1.5"
 minijinja = { version = "2", features = ["loader", "json", "loop_controls"] }
 # Python string methods (.startswith, .split, ...) used by HF chat templates
 minijinja-contrib = { version = "2.24.0", features = ["pycompat"] }
 parking_lot = "0.12"
-rand = "0.8"
-regex = "1"
+rand = "0.8.8"
+regex = "1.13.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 shimmyjinja = { version = "0.5.0" }
@@ -54,12 +54,12 @@ sysinfo = "0.30"
 tempfile = "3"
 thiserror = "1"
 subtle = "2.6"
-tokio = { version = "1", features = ["macros","rt-multi-thread","signal","process","fs"] }
+tokio = { version = "1.54.1", features = ["macros","rt-multi-thread","signal","process","fs"] }
 tokio-stream = "0.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
-dirs = "5.0"
+dirs = "7"
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], default-features = false }
 
 
@@ -76,7 +76,7 @@ criterion = { version = "0.5", features = ["html_reports"] }
 serial_test = "3.1"  # For serialized test execution
 # Additional dependencies for mock testing infrastructure
 tempfile = "3"  # For creating temporary test directories
-rand = "0.8"    # For randomized testing scenarios (already in main deps)
+rand = "0.8.8"  # For randomized testing scenarios (already in main deps)
 assert_cmd = "2"  # For CLI testing
 predicates = "3"  # For assertion predicates in tests
 tower = { version = "0.5", features = ["util"] }  # For test oneshot helper

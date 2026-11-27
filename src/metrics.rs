@@ -3,7 +3,6 @@
 #![allow(unused_imports)]
 
 use axum::response::Json;
-use chrono::Timelike;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -69,7 +68,7 @@ pub async fn metrics_handler(metrics: Arc<MetricsCollector>) -> Json<Metrics> {
 pub struct TelemetryConfig {
     pub enabled: bool,
     pub session_id: Uuid,
-    pub last_updated: chrono::DateTime<chrono::Utc>,
+    pub last_updated: jiff::Timestamp,
 }
 
 impl Default for TelemetryConfig {
@@ -77,7 +76,7 @@ impl Default for TelemetryConfig {
         Self {
             enabled: false, // Opt-in only
             session_id: Uuid::new_v4(),
-            last_updated: chrono::Utc::now(),
+            last_updated: jiff::Timestamp::now(),
         }
     }
 }
@@ -85,7 +84,7 @@ impl Default for TelemetryConfig {
 #[derive(Debug, Serialize)]
 pub struct TelemetryData {
     pub session_id: Uuid,
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: jiff::Timestamp,
     pub version: String,
     pub platform: String,
     pub metrics: TelemetryMetrics,
@@ -206,7 +205,7 @@ impl TelemetryCollector {
     pub async fn enable_metrics(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let mut config = self.config.take().unwrap_or_default();
         config.enabled = true;
-        config.last_updated = chrono::Utc::now();
+        config.last_updated = jiff::Timestamp::now();
 
         self.save_config(&config).await?;
         self.config = Some(config);
@@ -216,7 +215,7 @@ impl TelemetryCollector {
     pub async fn disable_metrics(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let mut config = self.config.take().unwrap_or_default();
         config.enabled = false;
-        config.last_updated = chrono::Utc::now();
+        config.last_updated = jiff::Timestamp::now();
 
         self.save_config(&config).await?;
         self.config = Some(config);
@@ -248,7 +247,9 @@ impl TelemetryCollector {
 
     pub fn record_hourly_request(&self) {
         if let Ok(mut counts) = self.hourly_request_counts.lock() {
-            let current_hour = chrono::Utc::now().hour() as usize;
+            let current_hour = jiff::Timestamp::now()
+                .to_zoned(jiff::tz::TimeZone::UTC)
+                .hour() as usize;
             // Ensure we have enough slots for 24 hours
             while counts.len() <= current_hour {
                 counts.push(0);
@@ -359,7 +360,7 @@ impl TelemetryCollector {
 
         TelemetryData {
             session_id: config.session_id,
-            timestamp: chrono::Utc::now(),
+            timestamp: jiff::Timestamp::now(),
             version: env!("CARGO_PKG_VERSION").to_string(),
             platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
             metrics: TelemetryMetrics {
@@ -529,7 +530,7 @@ impl TelemetryCollector {
 
     fn get_region_indicator() -> String {
         // Use timezone to estimate region (anonymous)
-        match chrono::Local::now().offset().local_minus_utc() / 3600 {
+        match jiff::Zoned::now().offset().seconds() / 3600 {
             -12..=-5 => "americas".to_string(),
             -4..=3 => "emea".to_string(), // Europe/Middle East/Africa
             4..=12 => "apac".to_string(), // Asia Pacific
@@ -613,6 +614,14 @@ mod tests {
     fn test_telemetry_collector_new_not_enabled() {
         let collector = TelemetryCollector::new();
         assert!(!collector.is_enabled());
+    }
+
+    #[test]
+    fn test_telemetry_config_timestamp_round_trips() {
+        let config = TelemetryConfig::default();
+        let serialized = serde_json::to_string(&config).unwrap();
+        let deserialized: TelemetryConfig = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(deserialized.last_updated, config.last_updated);
     }
 
     #[test]

@@ -33,7 +33,7 @@ async fn health_check(State(state): State<Arc<AppState>>) -> Json<Value> {
             "openai": true,
             "cors": true
         },
-        "timestamp": chrono::Utc::now().to_rfc3339(),
+        "timestamp": jiff::Timestamp::now().to_string(),
         "uptime_seconds": std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -95,7 +95,7 @@ async fn metrics_endpoint(State(state): State<Arc<AppState>>) -> Json<Value> {
             "/api/generate",
             "/api/models"
         ],
-        "timestamp": chrono::Utc::now().to_rfc3339()
+        "timestamp": jiff::Timestamp::now().to_string()
     }))
 }
 
