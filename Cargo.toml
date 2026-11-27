@@ -4,7 +4,6 @@ version = "2.6.5"
 edition = "2021"
 license = "MIT"
 description = "Lightweight Ollama/OpenAI/Anthropic-compatible GGUF inference server on llama.cpp"
-homepage = "https://github.com/Michael-A-Kuykendall/shimmy"
 repository = "https://github.com/Michael-A-Kuykendall/shimmy"
 readme = "README.md"
 keywords = ["llm", "local-ai", "inference", "server", "api"]
@@ -44,14 +43,12 @@ minijinja = { version = "2", features = ["loader", "json", "loop_controls"] }
 # Python string methods (.startswith, .split, ...) used by HF chat templates
 minijinja-contrib = { version = "2.24.0", features = ["pycompat"] }
 parking_lot = "0.12"
-rand = "0.8.8"
 regex = "1.13.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 shimmyjinja = { version = "0.5.0" }
 sys-info = "0.9"
 sysinfo = "0.30"
-tempfile = "3"
 thiserror = "1"
 subtle = "2.6"
 tokio = { version = "1.54.1", features = ["macros","rt-multi-thread","signal","process","fs"] }
@@ -71,16 +68,11 @@ llama-cpp-2 = "0.1.161"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry"] }
 
 [dev-dependencies]
-tokio-tungstenite = "0.20"
 criterion = { version = "0.5", features = ["html_reports"] }
 serial_test = "3.1"  # For serialized test execution
 # Additional dependencies for mock testing infrastructure
 tempfile = "3"  # For creating temporary test directories
-rand = "0.8.8"  # For randomized testing scenarios (already in main deps)
-assert_cmd = "2"  # For CLI testing
-predicates = "3"  # For assertion predicates in tests
 tower = { version = "0.5", features = ["util"] }  # For test oneshot helper
-# Note: tempfile is already in main dependencies, rand is already in main dependencies
 
 [profile.release]
 lto = true

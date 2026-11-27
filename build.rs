@@ -48,8 +48,6 @@ fn validate_version() {
 
     // Rebuild if version-related files change
     println!("cargo:rerun-if-changed=Cargo.toml");
-
-    println!("cargo:warning=Building shimmy version {}", version);
 }
 
 fn main() {
