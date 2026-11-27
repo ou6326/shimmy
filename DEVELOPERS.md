@@ -248,10 +248,10 @@ cargo lambda build --release
 - **Integration Templates**: [`templates/integration_template.md`](templates/integration_template.md)
 - **AGENTS.md**: Workspace root `AGENTS.md` documents all process rules
 - **Spec-Kit Templates**: [`.internal/spec-template.md`](.internal/spec-template.md)
-- **GitHub Issues**: [Report bugs or request features](https://github.com/Michael-A-Kuykendall/shimmy/issues)
-- **Discussions**: [Community Q&A](https://github.com/Michael-A-Kuykendall/shimmy/discussions)
+- **GitHub Issues**: [Report bugs or request features](https://github.com/ou6326/shimmy/issues)
+- **Discussions**: [Community Q&A](https://github.com/ou6326/shimmy/issues)
 
-**Building something cool with Shimmy?** We'd love to hear about it! Share your project in [GitHub Discussions](https://github.com/Michael-A-Kuykendall/shimmy/discussions).
+**Building something cool with Shimmy?** We'd love to hear about it! Share your project in [GitHub Discussions](https://github.com/ou6326/shimmy/issues).
 
 ---
 

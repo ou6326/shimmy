@@ -15,7 +15,7 @@ This model keeps the project coherent, maintains clear ownership, and ensures co
 
 If you believe you can contribute meaningfully to shimmy:
 
-1. **Email the maintainer first**: [michaelallenkuykendall@gmail.com](mailto:michaelallenkuykendall@gmail.com)
+1. **Open an issue first**: [https://github.com/ou6326/shimmy/issues](https://github.com/ou6326/shimmy/issues)
 2. Describe your background and proposed contribution
 3. If there is alignment, a scoped collaboration may be discussed privately
 4. Only after discussion will PRs be considered
@@ -62,4 +62,4 @@ If email collaboration leads to merged work, attribution will be given appropria
 
 ---
 
-**Maintainer**: Michael A. Kuykendall
+**Maintainer**: Owen ([@ou6326](https://github.com/ou6326))

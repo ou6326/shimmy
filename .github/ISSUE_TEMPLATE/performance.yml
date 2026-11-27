@@ -2,7 +2,7 @@ name: ⚡ Performance Issue
 description: Report performance problems, slowness, or optimization suggestions
 title: "[Performance]: "
 labels: ["performance", "needs-triage"]
-assignees: ["Michael-A-Kuykendall"]
+assignees: ["ou6326"]
 
 body:
   - type: markdown

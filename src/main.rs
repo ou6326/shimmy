@@ -66,7 +66,7 @@ fn validate_runtime_version() {
         eprintln!("This is the exact issue reported in GitHub Issue #63.");
         eprintln!();
         eprintln!("🔧 Solutions:");
-        eprintln!("  • Download the official release from: https://github.com/Michael-A-Kuykendall/shimmy/releases");
+        eprintln!("  • Build from a release tag of https://github.com/ou6326/shimmy");
         eprintln!("  • If building from source, ensure you're building from a proper Git tag");
         eprintln!("  • If forking, update the version in Cargo.toml before building");
         eprintln!();

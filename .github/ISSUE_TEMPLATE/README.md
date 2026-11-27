@@ -71,4 +71,4 @@ Templates should be updated when:
 - User feedback suggests improvements
 - GitHub releases new template features
 
-For questions about the templates, see [CONTRIBUTING.md](../../CONTRIBUTING.md) or start a [discussion](https://github.com/Michael-A-Kuykendall/shimmy/discussions).
+For questions about the templates, see [CONTRIBUTING.md](../../CONTRIBUTING.md) or start a [discussion](https://github.com/ou6326/shimmy/issues).

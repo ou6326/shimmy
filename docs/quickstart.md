@@ -1,57 +1,29 @@
 # Quick Start: Shimmy in 30 Seconds
 
-Shimmy is a **single-binary** OpenAI-compatible local LLM server. One binary per
-platform — the Airframe GPU engine (pure-Rust WGSL inference) is compiled in, so
-no CUDA, no Vulkan SDK, no C++ toolchain, no compilation is required.
+Shimmy is a **single-binary** OpenAI-, Ollama- and Anthropic-compatible local
+LLM server running llama.cpp. This fork has no pre-built binaries; build it once
+from source.
 
-## 1. Download Pre-Built Binary
+## 1. Build
 
-Pick your platform — all binaries use automatic WebGPU (wgpu) GPU detection:
-
-```bash
-# Windows x64
-curl.exe -fL --retry 3 https://github.com/Michael-A-Kuykendall/shimmy/releases/latest/download/shimmy-windows-x86_64.exe -o shimmy.exe
-
-# Linux x86_64
-curl -fL --retry 3 https://github.com/Michael-A-Kuykendall/shimmy/releases/latest/download/shimmy-linux-x86_64 -o shimmy && chmod +x shimmy
-
-# Linux ARM64
-curl -fL --retry 3 https://github.com/Michael-A-Kuykendall/shimmy/releases/latest/download/shimmy-linux-arm64 -o shimmy && chmod +x shimmy
-
-# macOS ARM64 (Apple Silicon)
-curl -fL --retry 3 https://github.com/Michael-A-Kuykendall/shimmy/releases/latest/download/shimmy-macos-arm64 -o shimmy && chmod +x shimmy
-
-```
-
-GPU detection is automatic — on first launch Airframe selects the best adapter
-(discrete GPU preferred over integrated, integrated over CPU fallback).
-
-> **Windows / PowerShell:** the command above uses `curl.exe` (the real curl that
-> ships with Windows 10+). In PowerShell, bare `curl` is an alias for
-> `Invoke-WebRequest`, which has no `-L` flag and will fail with
-> *"A parameter cannot be found that matches parameter name 'L'."* — always call
-> `curl.exe` explicitly.
->
-> **Available binaries:** the release workflow builds `shimmy-linux-x86_64`,
-> `shimmy-linux-arm64`, `shimmy-windows-x86_64.exe`, and `shimmy-macos-arm64`.
-> Each release includes `SHA256SUMS` to verify the downloaded binary. If an asset is
-> missing from a release, install from crates.io with `cargo install shimmy --locked` or
-> build from source using the instructions below.
-
-### Build from Source / `cargo install`
+Requirements: Rust (stable), CMake and a C/C++ compiler (Visual Studio C++ tools
+on Windows); for a GPU build also the toolkit of that backend (CUDA, Vulkan SDK,
+...).
 
 ```bash
-# Install from crates.io (Airframe GPU engine)
-cargo install shimmy --locked
-
-# Build the full GPU build from source
-git clone https://github.com/Michael-A-Kuykendall/shimmy
+git clone https://github.com/ou6326/shimmy
 cd shimmy
-cargo build --release --locked
+
+# Pick one GPU backend; with no feature the build runs on the CPU.
+cargo build --release --locked --features llama-cuda    # NVIDIA
+cargo build --release --locked --features llama-vulkan  # AMD / Intel / NVIDIA
+cargo build --release --locked --features llama-metal   # Apple Silicon
+cargo build --release --locked                          # CPU only
 ```
 
-The Airframe GPU engine is a public crate on [crates.io](https://crates.io/crates/airframe)
-and builds from source automatically.
+On Windows, `scriptsuild-cuda.bat` sets up the Visual Studio environment and
+builds the CUDA variant. The binary is `target/release/shimmy` (`shimmy.exe` on
+Windows); `shimmy gpu-info` shows the compiled backend and the devices it sees.
 
 ## 2. Get a Model
 
@@ -180,26 +152,21 @@ then stops the server. It checks the response content and exits nonzero on failu
 
 ## GPU Acceleration
 
-- No backend flags — WebGPU (wgpu) is selected automatically: D3D12 on Windows,
-  Vulkan on Linux, Metal on macOS.
-- `shimmy gpu-info` shows whether Airframe was compiled in; the actual selected
-  adapter is logged when a model loads.
-- GGUF inference requires the Airframe engine and a compatible GPU driver.
-  A build without default features is useful for CPU-only protocol tests; it
-  does not provide a GGUF CPU inference backend.
+- The GPU backend is fixed at build time (`--features llama-cuda`,
+  `llama-vulkan`, `llama-metal`, `llama-opencl`); a build without one runs on
+  the CPU.
+- `shimmy gpu-info` shows the compiled backend and the devices llama.cpp sees.
+- `--n-gpu-layers`, `--cpu-moe` and `--devices` control what goes to the GPU;
+  `shimmy serve --model-path <file> --dry-run` prints a memory estimate.
 
 ## Extended Context
 
-`SHIMMY_MAX_CTX` overrides the context window. When set above the model's native
-window, Airframe automatically engages YaRN RoPE scaling and resizes the KV
-cache:
+`--ctx` (or `SHIMMY_MAX_CTX`) sets the context window (default 8192, capped at
+the model's trained context). Going beyond the trained context needs RoPE
+scaling, e.g. `--rope-scaling yarn` with `--yarn-orig-ctx`:
 
 ```bash
-# 4096-token context with YaRN (2× native for TinyLlama)
-SHIMMY_BASE_GGUF=/path/to/model.gguf SHIMMY_MAX_CTX=4096 shimmy serve
-
-# 8192 tokens (4× native, higher RoPE compression)
-SHIMMY_BASE_GGUF=/path/to/model.gguf SHIMMY_MAX_CTX=8192 shimmy serve
+shimmy serve --model-path /path/to/model.gguf --ctx 16384 --kv-quant q8_0
 ```
 
 Accepted range is 512–131072. Values outside that range are silently ignored.
@@ -248,8 +215,8 @@ most integrated GPUs share with system RAM.
 ```
 
 **Need help?**
-- [Open an issue](https://github.com/Michael-A-Kuykendall/shimmy/issues)
-- Check existing [discussions](https://github.com/Michael-A-Kuykendall/shimmy/discussions)
+- [Open an issue](https://github.com/ou6326/shimmy/issues)
+- Check existing [discussions](https://github.com/ou6326/shimmy/issues)
 
 ---
 

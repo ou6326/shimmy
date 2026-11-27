@@ -327,10 +327,10 @@ When reporting a crash, always include:
 
 ## Getting Help
 
-- **GitHub Issues**: [github.com/Michael-A-Kuykendall/shimmy/issues](https://github.com/Michael-A-Kuykendall/shimmy/issues)
+- **GitHub Issues**: [github.com/Michael-A-Kuykendall/shimmy/issues](https://github.com/ou6326/shimmy/issues)
   - Search existing issues before filing — most errors have been seen before
   - Include model info, OS, GPU, and `RUST_BACKTRACE=1` output
-- **GitHub Discussions**: [github.com/Michael-A-Kuykendall/shimmy/discussions](https://github.com/Michael-A-Kuykendall/shimmy/discussions)
+- **GitHub Discussions**: [github.com/Michael-A-Kuykendall/shimmy/discussions](https://github.com/ou6326/shimmy/issues)
   - Good for "how do I..." questions and configuration help
 
 ---

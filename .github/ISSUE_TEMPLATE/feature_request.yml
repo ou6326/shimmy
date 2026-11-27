@@ -2,7 +2,7 @@ name: ✨ Feature Request
 description: Suggest a new feature or enhancement for Shimmy
 title: "[Feature]: "
 labels: ["enhancement", "needs-triage"]
-assignees: ["Michael-A-Kuykendall"]
+assignees: ["ou6326"]
 
 body:
   - type: markdown
@@ -10,7 +10,7 @@ body:
       value: |
         Thanks for suggesting a new feature! Please provide as much detail as possible to help us understand your request.
 
-        **💡 Tip:** Check existing issues and our [roadmap](https://github.com/Michael-A-Kuykendall/shimmy/blob/main/ROADMAP.md) to see if this is already planned.
+        **💡 Tip:** Check existing issues and our [roadmap](https://github.com/ou6326/shimmy/blob/main/ROADMAP.md) to see if this is already planned.
 
   - type: textarea
     id: problem

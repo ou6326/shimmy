@@ -2,7 +2,7 @@ name: 📚 Documentation
 description: Request documentation improvements or additions
 title: "[Docs]: "
 labels: ["documentation", "needs-triage"]
-assignees: ["Michael-A-Kuykendall"]
+assignees: ["ou6326"]
 
 body:
   - type: markdown

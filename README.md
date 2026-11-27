@@ -1,27 +1,24 @@
 <div align="center">
-  <img src="https://raw.githubusercontent.com/Michael-A-Kuykendall/shimmy/main/assets/shimmy-logo.png" alt="Shimmy Logo" width="300" height="auto" />
+  <img src="assets/shimmy-logo.png" alt="Shimmy Logo" width="300" height="auto" />
 
   # Shimmy — Local Inference, OpenAI-Compatible
 
-  ### 🔒 Local GPU inference — one binary, 100% Rust 🚀
+  ### 🔒 Local GGUF inference on llama.cpp — one binary 🚀
 
   [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-  [![Security](https://img.shields.io/badge/Security-Audited-green)](https://github.com/Michael-A-Kuykendall/shimmy/security)
-  [![CI](https://github.com/Michael-A-Kuykendall/shimmy/actions/workflows/ci.yml/badge.svg)](https://github.com/Michael-A-Kuykendall/shimmy/actions/workflows/ci.yml)
-  [![Crates.io](https://img.shields.io/crates/v/shimmy.svg)](https://crates.io/crates/shimmy)
-  [![Downloads](https://img.shields.io/crates/d/shimmy.svg)](https://crates.io/crates/shimmy)
+  [![CI](https://github.com/ou6326/shimmy/actions/workflows/ci.yml/badge.svg)](https://github.com/ou6326/shimmy/actions/workflows/ci.yml)
   [![Rust](https://img.shields.io/badge/rust-stable-brightgreen.svg)](https://rustup.rs/)
-  [![GitHub Stars](https://img.shields.io/github/stars/Michael-A-Kuykendall/shimmy?style=social)](https://github.com/Michael-A-Kuykendall/shimmy/stargazers)
-  [![💝 Sponsor this project](https://img.shields.io/badge/💝_Sponsor_this_project-ea4aaa?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sponsors/Michael-A-Kuykendall)
   [![Trans rights](https://pride-badges.pony.workers.dev/static/v1?label=trans%20rights&stripeWidth=6&stripeColors=5BCEFA,F5A9B8,FFFFFF,F5A9B8,5BCEFA)](https://translifeline.org/)
   [![LGBTQ+ friendly](https://pride-badges.pony.workers.dev/static/v1?label=lgbtq%2B%20friendly&stripeWidth=6&stripeColors=E40303,FF8C00,FFED00,008026,24408E,732982)](https://www.thetrevorproject.org/)
 
   **Languages:** [简体中文](docs/zh-CN/README.md) · [繁體中文](docs/zh-TW/README.md)
 </div>
 
-Shimmy is independently maintained and free forever. [Sponsorship](https://github.com/sponsors/Michael-A-Kuykendall) funds certification, compatibility work, and releases.
-
-**Shimmy will be free forever.** No asterisks. No "free for now." No pivot to paid.
+> This is a fork of [Shimmy](https://github.com/Michael-A-Kuykendall/shimmy) by Michael A. Kuykendall, maintained by
+> Owen ([@ou6326](https://github.com/ou6326)). Upstream moved to its own WebGPU
+> engine (Airframe); this fork runs llama.cpp instead and adds the features
+> listed below. It is not affiliated with upstream releases, crates.io or
+> package-manager builds of `shimmy`.
 
 ---
 
@@ -61,9 +58,15 @@ See the [network-access instructions](docs/quickstart.md#network-access-and-api-
 
 
 ```bash
-cargo install shimmy --locked
-shimmy serve --model-path /absolute/path/to/model.gguf --bind 127.0.0.1:11435
+git clone https://github.com/ou6326/shimmy
+cd shimmy
+cargo build --release --features llama-cuda   # or llama-vulkan / llama-metal; none = CPU
+./target/release/shimmy serve --model-path /absolute/path/to/model.gguf --bind 127.0.0.1:11435
 ```
+
+On Windows, `scripts\build-cuda.bat` builds the CUDA variant (CUDA toolkit, CMake and
+the Visual Studio C++ tools are required for any llama.cpp build).
+The chat page is then at http://127.0.0.1:11435/.
 
 Then in another terminal:
 
@@ -71,7 +74,7 @@ Then in another terminal:
 shimmy list --short
 curl -s http://127.0.0.1:11435/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"tinyllama-1.1b","messages":[{"role":"user","content":"Say hi in 5 words."}],"max_tokens":32}'
+  -d '{"model":"<a name from shimmy list>","messages":[{"role":"user","content":"Say hi in 5 words."}],"max_tokens":32}'
 ```
 
 Full install, model acquisition, GPU, VRAM sizing, platform-specific builds: **[docs/quickstart.md](docs/quickstart.md)**
@@ -105,14 +108,9 @@ Full install, model acquisition, GPU, VRAM sizing, platform-specific builds: **[
 
 ## Development Testing
 
-Shimmy maintains high code quality through comprehensive testing:
-
 ```bash
-# Full test suite (default features = GPU engine)
+# Full test suite (the default build runs llama.cpp on the CPU; no GPU or model needed)
 cargo test --release --locked
-
-# Quick CPU-only tests (no GPU required)
-cargo test --release --locked --no-default-features --features fast
 ```
 
 See [docs/ppt-invariant-testing.md](docs/ppt-invariant-testing.md) for technical details.
@@ -121,47 +119,17 @@ See [docs/ppt-invariant-testing.md](docs/ppt-invariant-testing.md) for technical
 
 ## Community & Support
 
-- **🐛 Bug Reports**: [GitHub Issues](https://github.com/Michael-A-Kuykendall/shimmy/issues)
-- **💬 Discussions**: [GitHub Discussions](https://github.com/Michael-A-Kuykendall/shimmy/discussions)
-- **📖 Security**: [Security Policy](https://github.com/Michael-A-Kuykendall/shimmy/security)
-
-### 🚀 Momentum Snapshot
-
-🌟 **![GitHub stars](https://img.shields.io/github/stars/Michael-A-Kuykendall/shimmy?style=flat&color=yellow) stars and climbing fast**
-⏱ **<1s startup**
-🦀 **100% Rust, no Python**
-
-### 📰 As Featured On
-
-🔥 [**Hacker News**](https://news.ycombinator.com/item?id=45130322) · [**Front Page Again**](https://news.ycombinator.com/item?id=45199898) · [**IPE Newsletter**](https://ipenewsletter.substack.com/p/the-strange-new-side-hustles-of-openai)
-
-**Companies**: Need invoicing? Email [michaelallenkuykendall@gmail.com](mailto:michaelallenkuykendall@gmail.com)
+- **🐛 Bug Reports**: [GitHub Issues](https://github.com/ou6326/shimmy/issues)
+- **📖 Security**: [Security Policy](SECURITY.md)
 
 ---
 
-## Performance
+## Credits
 
-| Tool | Startup | Memory | API |
-|------|---------|--------|-----|
-| **Shimmy** | **<1s** | **~50MB** | Chat, completions, streaming, models |
-| Ollama | 5-10s | 200MB+ | Partial |
-
-_Measured on RTX 3060, Shimmy v2.6.0, TinyLlama-1.1B. Your results vary by hardware._
-
----
-
-## Support
-
-This project is independently maintained and free forever. Sponsorship helps fund ongoing development, certification, compatibility work, and releases.
-
-[Sponsor on GitHub](https://github.com/sponsors/Michael-A-Kuykendall) · [Buy Me a Coffee](https://www.buymeacoffee.com/michaelakuykendall)
-
-Any amount is appreciated. Suggested tiers:
-
-- **$5/month** — Thanks
-- **$15/month** — Supporter
-- **$50/month** — Backer
-- **Custom** — [Email for invoicing](mailto:michaelallenkuykendall@gmail.com)
+Shimmy was created by Michael A. Kuykendall. If the original project helps you,
+consider [sponsoring him](https://github.com/sponsors/Michael-A-Kuykendall).
+This fork builds on [llama.cpp](https://github.com/ggml-org/llama.cpp) and
+[llama-cpp-2](https://github.com/utilityai/llama-cpp-rs).
 
 ---
 
@@ -175,7 +143,7 @@ Shimmy is infrastructure: it should be invisible. Reliability through comprehens
 
 ---
 
-**Maintainer**: Michael A. Kuykendall · **Mission**: Making local model inference simple and reliable
+**Maintainer of this fork**: Owen ([@ou6326](https://github.com/ou6326)) · **Original author**: Michael A. Kuykendall
 
 ---
 

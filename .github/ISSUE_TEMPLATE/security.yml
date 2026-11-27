@@ -2,7 +2,7 @@ name: 🔒 Security Issue
 description: Report a security vulnerability (will redirect to private reporting)
 title: "[Security]: Please use private reporting"
 labels: ["security"]
-assignees: ["Michael-A-Kuykendall"]
+assignees: ["ou6326"]
 
 body:
   - type: markdown
@@ -16,7 +16,7 @@ body:
 
         Please use GitHub's private vulnerability reporting feature:
 
-        **👉 [Report Security Vulnerability](https://github.com/Michael-A-Kuykendall/shimmy/security/advisories/new)**
+        **👉 [Report Security Vulnerability](https://github.com/ou6326/shimmy/security/advisories/new)**
 
         ## 📧 Alternative Contact
 

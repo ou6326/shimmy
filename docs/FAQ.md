@@ -89,5 +89,5 @@ collapses, verify the chat template — see
 
 ---
 
-Still stuck? [Open an issue](https://github.com/Michael-A-Kuykendall/shimmy/issues)
-or ask in [Discussions](https://github.com/Michael-A-Kuykendall/shimmy/discussions).
+Still stuck? [Open an issue](https://github.com/ou6326/shimmy/issues)
+or ask in [Discussions](https://github.com/ou6326/shimmy/issues).

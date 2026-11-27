@@ -22,7 +22,7 @@ We take the security of Shimmy seriously. If you discover a security vulnerabili
 Instead, please report security issues privately using one of these methods:
 
 1. **GitHub Security Advisories (Preferred)**
-   - Go to the [Security tab](https://github.com/Michael-A-Kuykendall/shimmy/security) of this repository
+   - Go to the [Security tab](https://github.com/ou6326/shimmy/security) of this repository
    - Click "Report a vulnerability"
    - Fill out the advisory form with details
 
@@ -168,7 +168,7 @@ This security policy covers:
 ## Contact
 
 For non-security related issues, please use:
-- GitHub Issues: https://github.com/Michael-A-Kuykendall/shimmy/issues
+- GitHub Issues: https://github.com/ou6326/shimmy/issues
 - General Questions: hello@shimmy-ai.dev
 
 ---

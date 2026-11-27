@@ -7,7 +7,7 @@ body:
       value: |
         Thanks for taking the time to report a bug! Please fill out the information below to help us reproduce and fix the issue.
 
-        **⚠️ Important:** For security vulnerabilities, please use [private reporting](https://github.com/Michael-A-Kuykendall/shimmy/security/advisories/new) instead of public issues.
+        **⚠️ Important:** For security vulnerabilities, please use [private reporting](https://github.com/ou6326/shimmy/security/advisories/new) instead of public issues.
 
   - type: textarea
     id: description

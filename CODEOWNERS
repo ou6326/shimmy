@@ -2,16 +2,16 @@
 # All changes require review and approval from the lead maintainer.
 
 # Global ownership - require maintainer review for everything
-* @Michael-A-Kuykendall
+* @ou6326
 
 # Critical files require explicit maintainer approval
-Cargo.toml @Michael-A-Kuykendall
-src/main.rs @Michael-A-Kuykendall
-src/api.rs @Michael-A-Kuykendall
-src/openai_compat.rs @Michael-A-Kuykendall
+Cargo.toml @ou6326
+src/main.rs @ou6326
+src/api.rs @ou6326
+src/openai_compat.rs @ou6326
 
 # Governance and project files
-ROADMAP.md @Michael-A-Kuykendall
-CONTRIBUTING.md @Michael-A-Kuykendall
-CODEOWNERS @Michael-A-Kuykendall
-README.md @Michael-A-Kuykendall
+ROADMAP.md @ou6326
+CONTRIBUTING.md @ou6326
+CODEOWNERS @ou6326
+README.md @ou6326
