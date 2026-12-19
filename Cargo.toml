@@ -63,8 +63,8 @@ dirs = "7"
 reqwest = { version = "0.13", features = ["json", "stream"], default-features = false }  # no TLS: the binary only calls a local instance over HTTP
 
 
-# llama.cpp bindings (upstream utilityai/llama-cpp-rs; MoE CPU offload is built in)
-llama-cpp-2 = "0.1.161"
+# llama.cpp bindings from dialai-ca/llama-cpp-rs main (bundles llama.cpp 1.1.1; crates.io 0.1.161 still ships 0.6.0)
+llama-cpp-2 = { git = "https://github.com/dialai-ca/llama-cpp-rs", rev = "fb453e222eb4be31d09e9908af2e3124495bcc3e" }
 
 # Read persisted OLLAMA_MODELS from the registry for Ollama model discovery
 [target.'cfg(windows)'.dependencies]
