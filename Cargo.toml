@@ -2,7 +2,7 @@
 name = "shimmy"
 version = "2.6.5"
 edition = "2021"
-license = "MIT"
+license = "Apache-2.0"
 description = "Lightweight Ollama/OpenAI/Anthropic-compatible GGUF inference server on llama.cpp"
 repository = "https://github.com/ou6326/shimmy"
 readme = "README.md"

@@ -48,7 +48,7 @@ Shimmy was built **spec-first**, **test-driven**, and **AI‑assisted**. This do
 - **Spec first, code second** — logic/contracts drive implementation.
 - **Tests > syntax** — correctness is proven with properties/invariants.
 - **AI is a tool; process is the product** — the methodology scales teams.
-- **Forever‑free core** — MIT license; contributions via Issues/PRs are welcome.
+- **Forever‑free core** — Apache-2.0 license; contributions via Issues/PRs are welcome.
 
 ---
 

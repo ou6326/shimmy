@@ -5,7 +5,7 @@
 
   ### 🔒 Local GGUF inference on llama.cpp — one binary 🚀
 
-  [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+  [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
   [![CI](https://github.com/ou6326/shimmy/actions/workflows/ci.yml/badge.svg)](https://github.com/ou6326/shimmy/actions/workflows/ci.yml)
   [![Rust](https://img.shields.io/badge/rust-stable-brightgreen.svg)](https://rustup.rs/)
   [![Trans rights](https://pride-badges.pony.workers.dev/static/v1?label=trans%20rights&stripeWidth=6&stripeColors=5BCEFA,F5A9B8,FFFFFF,F5A9B8,5BCEFA)](https://translifeline.org/)
@@ -135,7 +135,7 @@ This fork builds on [llama.cpp](https://github.com/ggml-org/llama.cpp) and
 
 ## License & Philosophy
 
-MIT License — see [LICENSE](LICENSE). **Shimmy will be free forever.**
+Apache License 2.0 — see [LICENSE](LICENSE) and [NOTICE](NOTICE). Versions up to 1.8.x were released under MIT. **Shimmy will be free forever.**
 
 **Promise**: This will never become a paid product.
 

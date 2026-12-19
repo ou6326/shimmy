@@ -20,7 +20,7 @@
   "bugs": {
     "url": "https://github.com/Michael-A-Kuykendall/shimmy/issues"
   },
-  "license": "MIT",
+  "license": "Apache-2.0",
   "author": "Michael A. Kuykendall (https://github.com/Michael-A-Kuykendall)",
   "funding": {
     "type": "github",

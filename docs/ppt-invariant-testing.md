@@ -4,7 +4,7 @@
 **Authors**: Michael A. Kuykendall
 **Implementation**: Shimmy AI Inference Engine
 **Status**: Production-Ready ✅
-**License**: MIT
+**License**: Apache-2.0
 
 ---
 
