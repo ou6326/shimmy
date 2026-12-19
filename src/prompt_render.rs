@@ -331,8 +331,13 @@ fn render_minijinja(
     use minijinja::{Environment, Error, ErrorKind};
 
     let mut env = Environment::new();
-    env.set_trim_blocks(true);
-    env.set_lstrip_blocks(true);
+    env.set_syntax(
+        minijinja::syntax::SyntaxConfig::builder()
+            .trim_blocks(true)
+            .lstrip_blocks(true)
+            .build()
+            .map_err(|e| format!("minijinja syntax error: {e}"))?,
+    );
     env.set_unknown_method_callback(minijinja_contrib::pycompat::unknown_method_callback);
     env.add_function("raise_exception", |msg: String| -> Result<String, Error> {
         Err(Error::new(ErrorKind::InvalidOperation, msg))
@@ -357,7 +362,7 @@ fn render_minijinja(
     let tmpl = env
         .template_from_str(template)
         .map_err(|e| format!("minijinja parse error: {e}"))?;
-    tmpl.render(minijinja::Value::from_serialize(&ctx))
+    tmpl.render(minijinja::Value::from(minijinja::value::Serde(&ctx)))
         .map_err(|e| format!("minijinja render error: {e}"))
 }
 
