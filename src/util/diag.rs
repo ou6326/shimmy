@@ -10,14 +10,16 @@ pub struct Diag {
 }
 
 pub async fn diag_handler() -> Json<Diag> {
-    let mut sys = System::new_all();
-    sys.refresh_all();
+    let mut sys = System::new().ok();
+    if let Some(sys) = sys.as_mut() {
+        sys.refresh_memory();
+    }
     // Some sysinfo methods changed across versions; keep it minimal & portable.
     let os = std::env::consts::OS.to_string();
     let cores = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(0);
-    let mem_total_mb = sys.total_memory() / 1024; // KiB -> MiB
+    let mem_total_mb = sys.map_or(0, |s| s.total_memory() / (1024 * 1024)); // bytes -> MiB
     Json(Diag {
         os,
         cores,

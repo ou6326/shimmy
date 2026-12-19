@@ -248,7 +248,7 @@ impl TelemetryCollector {
     pub fn record_hourly_request(&self) {
         if let Ok(mut counts) = self.hourly_request_counts.lock() {
             let current_hour = jiff::Timestamp::now()
-                .to_zoned(jiff::tz::TimeZone::UTC)
+                .to_zoned_datetime(jiff::tz::TimeZone::UTC)
                 .hour() as usize;
             // Ensure we have enough slots for 24 hours
             while counts.len() <= current_hour {
@@ -530,7 +530,7 @@ impl TelemetryCollector {
 
     fn get_region_indicator() -> String {
         // Use timezone to estimate region (anonymous)
-        match jiff::Zoned::now().offset().seconds() / 3600 {
+        match jiff::ZonedDateTime::now().offset().seconds() / 3600 {
             -12..=-5 => "americas".to_string(),
             -4..=3 => "emea".to_string(), // Europe/Middle East/Africa
             4..=12 => "apac".to_string(), // Asia Pacific

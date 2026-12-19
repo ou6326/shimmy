@@ -418,9 +418,10 @@ pub fn estimate_memory(spec: &ModelSpec, cfg: &LlamaConfig) -> Result<MemoryEsti
             }
         }
     }
-    let mut sys = sysinfo::System::new();
-    sys.refresh_memory();
-    est.host_available = sys.available_memory();
+    if let Ok(mut sys) = sysinfo::System::new() {
+        sys.refresh_memory();
+        est.host_available = sys.available_memory();
+    }
     Ok(est)
 }
 

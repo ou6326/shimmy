@@ -153,12 +153,17 @@ fn print_estimate(est: &engine::llama::MemoryEstimate, ansi: bool) {
     } else {
         ""
     };
-    let line = format!(
-        "   RAM: ~{}{host_note}, {} available",
-        gib(est.host_total()),
+    // host_available is 0 when sysinfo could not read memory; skip the check then.
+    let available = if est.host_available > 0 {
         gib(est.host_available)
+    } else {
+        "unknown".to_string()
+    };
+    let line = format!(
+        "   RAM: ~{}{host_note}, {available} available",
+        gib(est.host_total())
     );
-    if est.host_total() > est.host_available {
+    if est.host_available > 0 && est.host_total() > est.host_available {
         println!("{}", paint("1;31", line));
         problems.push(format!(
             "RAM: needs ~{} but only {} is available",

@@ -7,7 +7,9 @@ use sysinfo::System;
 /// Get total system memory in bytes
 #[allow(dead_code)] // Placeholder utility for future use
 pub fn get_total_memory() -> u64 {
-    let mut system = System::new_all();
+    let Ok(mut system) = System::new_all() else {
+        return 0;
+    };
     system.refresh_memory();
     system.total_memory()
 }
@@ -15,7 +17,9 @@ pub fn get_total_memory() -> u64 {
 /// Get available system memory in bytes
 #[allow(dead_code)] // Placeholder utility for future use
 pub fn get_available_memory() -> u64 {
-    let mut system = System::new_all();
+    let Ok(mut system) = System::new_all() else {
+        return 0;
+    };
     system.refresh_memory();
     system.available_memory()
 }

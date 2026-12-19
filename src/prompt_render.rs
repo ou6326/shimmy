@@ -338,7 +338,7 @@ fn render_minijinja(
         Err(Error::new(ErrorKind::InvalidOperation, msg))
     });
     env.add_function("strftime_now", |fmt: String| {
-        jiff::Zoned::now().strftime(&fmt).to_string()
+        jiff::ZonedDateTime::now().strftime(&fmt).to_string()
     });
 
     let messages: Vec<serde_json::Value> = msgs
