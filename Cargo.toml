@@ -60,7 +60,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 dirs = "7"
-reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], default-features = false }
+reqwest = { version = "0.13", features = ["json", "stream"], default-features = false }  # no TLS: the binary only calls a local instance over HTTP
 
 
 # llama.cpp bindings (upstream utilityai/llama-cpp-rs; MoE CPU offload is built in)
