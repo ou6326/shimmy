@@ -71,8 +71,8 @@ llama-cpp-2 = "0.1.161"
 windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_Registry"] }
 
 [dev-dependencies]
-criterion = { version = "0.5", features = ["html_reports"] }
-serial_test = "3.1"  # For serialized test execution
+criterion = { version = "0.8", features = ["html_reports"] }
+serial_test = "4"  # For serialized test execution
 # Additional dependencies for mock testing infrastructure
 tempfile = "3"  # For creating temporary test directories
 tower = { version = "0.5", features = ["util"] }  # For test oneshot helper

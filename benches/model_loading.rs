@@ -1,9 +1,10 @@
 // Model Loading Performance Benchmarks
 // Measures performance of various model loading operations
 
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 use shimmy::auto_discovery::ModelAutoDiscovery;
 use shimmy::model_registry::{ModelEntry, Registry};
+use std::hint::black_box;
 use std::path::PathBuf;
 
 fn benchmark_model_discovery(c: &mut Criterion) {

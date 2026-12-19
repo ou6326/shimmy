@@ -1,8 +1,9 @@
 // Generation Performance Benchmarks
 // Measures performance of text generation and API processing
 
-use criterion::{black_box, criterion_group, criterion_main, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 use shimmy::invariant_ppt::shimmy_invariants::*;
+use std::hint::black_box;
 
 fn benchmark_template_rendering(c: &mut Criterion) {
     c.bench_function("chat_template_rendering", |b| {
