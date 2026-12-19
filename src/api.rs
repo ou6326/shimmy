@@ -204,7 +204,7 @@ async fn handle_ws_generate(state: Arc<AppState>, mut socket: WebSocket) {
         return;
     };
     let req_json = match first {
-        WsMessage::Text(t) => t,
+        WsMessage::Text(t) => t.to_string(),
         WsMessage::Binary(b) => String::from_utf8_lossy(&b).to_string(),
         _ => return,
     };
@@ -212,9 +212,9 @@ async fn handle_ws_generate(state: Arc<AppState>, mut socket: WebSocket) {
         Ok(r) => r,
         Err(e) => {
             let _ = socket
-                .send(WsMessage::Text(format!(
-                    "{{\"error\":\"bad request: {e}\"}}"
-                )))
+                .send(WsMessage::Text(
+                    format!("{{\"error\":\"bad request: {e}\"}}").into(),
+                ))
                 .await;
             return;
         }
@@ -301,7 +301,7 @@ async fn handle_ws_generate(state: Arc<AppState>, mut socket: WebSocket) {
         if piece == "[DONE]" {
             break;
         }
-        if socket.send(WsMessage::Text(piece)).await.is_err() {
+        if socket.send(WsMessage::Text(piece.into())).await.is_err() {
             break;
         }
     }
@@ -1136,14 +1136,14 @@ mod tests {
         use axum::extract::ws::Message as WsMessage;
 
         // Test Text message handling (line 83)
-        let text_msg = WsMessage::Text("test message".to_string());
+        let text_msg = WsMessage::Text("test message".into());
         match text_msg {
             WsMessage::Text(t) => assert_eq!(t, "test message"),
             _ => panic!("Expected Text message"),
         }
 
         // Test Binary message handling (line 84)
-        let binary_msg = WsMessage::Binary(b"test binary".to_vec());
+        let binary_msg = WsMessage::Binary(b"test binary".as_slice().into());
         match binary_msg {
             WsMessage::Binary(b) => {
                 let s = String::from_utf8_lossy(&b).to_string();
