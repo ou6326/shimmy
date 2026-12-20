@@ -146,8 +146,15 @@ mod tests {
         allocator.release_port(port2);
     }
 
+    /// Tests that probe ports in 11435..=11535 (by binding them for a moment), or
+    /// read or set SHIMMY_BIND_ADDRESS, take this lock. Without it a parallel probe
+    /// of 11435 can make the re-check in `find_available_port` fail and move on to
+    /// another port.
+    static PORT_PROBE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn test_find_available_port() {
+        let _probe = PORT_PROBE.lock().unwrap_or_else(|e| e.into_inner());
         let allocator = PortAllocator::new();
         let port = allocator.find_available_port("test-service").unwrap();
         assert!(port >= 11435);
@@ -159,13 +166,9 @@ mod tests {
         allocator.release_port(port);
     }
 
-    /// `auto` reads SHIMMY_BIND_ADDRESS, which `test_resolve_bind_address_env_var`
-    /// sets; serialise the two so a parallel run cannot see the other's value.
-    static BIND_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     #[test]
     fn test_resolve_bind_address_auto() {
-        let _env = BIND_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _probe = PORT_PROBE.lock().unwrap_or_else(|e| e.into_inner());
         let allocator = PortAllocator::new();
 
         // Test auto resolution - should return 127.0.0.1 with some port
@@ -207,7 +210,7 @@ mod tests {
 
     #[test]
     fn test_resolve_bind_address_env_var() {
-        let _env = BIND_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let _probe = PORT_PROBE.lock().unwrap_or_else(|e| e.into_inner());
         let allocator = PortAllocator::new();
 
         // Set environment variable
